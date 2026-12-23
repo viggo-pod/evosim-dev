@@ -1,7 +1,6 @@
-import { Command, Pin, Plus, X } from "lucide-react";
-import { useEffect } from "react";
+import { ChevronRight, Folder, Info, Search } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useEvosim } from "@/lib/evosim/store";
-import { LAYOUTS } from "@/lib/evosim/types";
 
 function isTypingTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false;
@@ -11,21 +10,15 @@ function isTypingTarget(target: EventTarget | null) {
 }
 
 export function TopBar() {
-  const tabs = useEvosim((state) => state.tabs);
-  const activeTabId = useEvosim((state) => state.activeTabId);
-  const layout = useEvosim((state) => state.layout);
-  const activateTab = useEvosim((state) => state.activateTab);
-  const closeTab = useEvosim((state) => state.closeTab);
-  const pinTab = useEvosim((state) => state.pinTab);
-  const openTab = useEvosim((state) => state.openTab);
-  const setLayout = useEvosim((state) => state.setLayout);
   const togglePalette = useEvosim((state) => state.togglePalette);
+  const [info, setInfo] = useState(false);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.repeat) return;
       const api = useEvosim.getState();
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      const key = event.key.toLowerCase();
+      if ((event.metaKey || event.ctrlKey) && (key === "k" || key === "p")) {
         event.preventDefault();
         api.togglePalette();
         return;
@@ -40,112 +33,62 @@ export function TopBar() {
   }, []);
 
   return (
-    <header className="w-full min-w-0 border-b border-border bg-surface font-sans">
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2">
-        <div className="min-w-0 shrink-0">
-          <div className="text-fg">EvoSim</div>
-          <div className="text-muted">演化推演</div>
-        </div>
-        <div
-          role="tablist"
-          aria-label="工作区标签"
-          className="flex min-w-0 basis-full gap-1 overflow-x-auto lg:basis-auto lg:flex-1"
-        >
-          {tabs.map((tab) => {
-            const active = tab.id === activeTabId;
-            return (
-              <div
-                key={tab.id}
-                role="tab"
-                aria-selected={active}
-                tabIndex={0}
-                onClick={() => activateTab(tab.id)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    activateTab(tab.id);
-                  }
-                }}
-                onMouseDown={(event) => {
-                  if (event.button === 1) event.preventDefault();
-                }}
-                onAuxClick={(event) => {
-                  if (event.button === 1) {
-                    event.preventDefault();
-                    closeTab(tab.id);
-                  }
-                }}
-                className={`flex h-11 shrink-0 items-center gap-1 rounded-lg border px-2 ${
-                  active ? "border-primary text-fg" : "border-border text-muted"
-                }`}
-              >
-                <span className="max-w-40 truncate">{tab.title}</span>
-                <button
-                  type="button"
-                  aria-label={tab.pinned ? "取消固定" : "固定"}
-                  aria-pressed={tab.pinned}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    pinTab(tab.id);
-                  }}
-                  className="inline-flex h-11 w-11 items-center justify-center rounded-lg"
-                >
-                  <Pin className={tab.pinned ? "size-4 text-primary" : "size-4"} aria-hidden />
-                </button>
-                {tab.pinned ? null : (
-                  <button
-                    type="button"
-                    aria-label="关闭"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      closeTab(tab.id);
-                    }}
-                    className="inline-flex h-11 w-11 items-center justify-center rounded-lg"
-                  >
-                    <X className="size-4" aria-hidden />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
+    <header className="relative flex h-14 shrink-0 items-center gap-3 border-b border-border bg-white px-3 sm:px-4">
+      <div className="flex min-w-0 items-center gap-2">
+        <Logo />
+        <span className="text-[15px] font-semibold tracking-tight text-fg">EvoSim</span>
+        <span className="mx-1 hidden h-4 w-px bg-border sm:block" />
+        <nav aria-label="空间" className="hidden min-w-0 items-center gap-1 text-sm text-muted md:flex">
+          <Folder className="size-4" aria-hidden />
+          <span>星港零售</span>
+          <ChevronRight className="size-3.5" aria-hidden />
+          <span className="text-fg">订单履约</span>
+        </nav>
+        <span className="truncate text-sm text-fg sm:hidden">订单履约</span>
+      </div>
+      <div className="ml-auto flex items-center gap-2">
         <button
           type="button"
-          onClick={openTab}
-          className="inline-flex h-11 items-center gap-2 rounded-lg border border-border bg-bg px-3 text-fg"
+          onClick={() => togglePalette(true)}
+          className="hidden h-9 w-72 items-center gap-2 rounded-xl border border-border bg-[#f7f8fb] px-3 text-sm text-muted lg:flex"
         >
-          <Plus className="size-4" aria-hidden />
-          新标签
+          <Search className="size-4" aria-hidden />
+          <span className="flex-1 text-left">搜索节点或命令</span>
+          <kbd className="rounded-md border border-border bg-white px-1.5 py-0.5 text-[11px] text-muted">Ctrl P</kbd>
         </button>
-        <label className="flex min-w-0 items-center gap-2 text-muted">
-          <span className="shrink-0">布局</span>
-          <select
-            className="h-11 max-w-full rounded-lg border border-border bg-bg px-2 text-fg"
-            value={layout}
-            onChange={(event) => {
-              const next = LAYOUTS.find((item) => item.id === event.target.value);
-              if (next) setLayout(next.id);
-            }}
-          >
-            {LAYOUTS.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => togglePalette(true)}
-            className="inline-flex h-11 items-center gap-2 rounded-lg bg-primary px-3 text-primary-fg"
-          >
-            <Command className="size-4" aria-hidden />
-            命令
-          </button>
-          <kbd className="text-muted">⌘K</kbd>
-        </div>
+        <button
+          type="button"
+          aria-label="搜索"
+          onClick={() => togglePalette(true)}
+          className="inline-flex size-9 items-center justify-center rounded-xl text-muted lg:hidden"
+        >
+          <Search className="size-4" />
+        </button>
+        <button
+          type="button"
+          aria-label="关于"
+          aria-expanded={info}
+          onClick={() => setInfo((value) => !value)}
+          className="inline-flex size-9 items-center justify-center rounded-full text-muted"
+        >
+          <Info className="size-4" />
+        </button>
       </div>
+      {info ? (
+        <p className="absolute top-14 right-4 z-20 w-72 rounded-xl border border-border bg-white p-3 text-sm text-muted shadow-lg">
+          订单履约画布。层级树和思维导图只读，节点按设计、代码、文档分组。
+        </p>
+      ) : null}
     </header>
+  );
+}
+
+function Logo() {
+  return (
+    <svg viewBox="0 0 28 28" className="size-7" aria-hidden>
+      <rect width="28" height="28" rx="8" fill="#2f6bff" />
+      <path d="M8 18.5 14 8l6 10.5H8Z" fill="white" />
+      <path d="M10.2 18.5h7.6L14 12.2l-3.8 6.3Z" fill="#8eb0ff" />
+    </svg>
   );
 }

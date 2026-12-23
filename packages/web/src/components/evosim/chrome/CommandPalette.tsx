@@ -13,6 +13,8 @@ const GROUPS = [
 function PalettePanel() {
   const togglePalette = useEvosim((state) => state.togglePalette);
   const runCommand = useEvosim((state) => state.runCommand);
+  const objects = useEvosim((state) => state.objects);
+  const select = useEvosim((state) => state.select);
   const [filter, setFilter] = useState("");
 
   useEffect(() => {
@@ -27,6 +29,7 @@ function PalettePanel() {
 
   const needle = filter.trim().toLowerCase();
   const matched = COMMANDS.filter((command) => command.label.toLowerCase().includes(needle));
+  const nodes = objects.filter((object) => needle.length > 0 && object.title.toLowerCase().includes(needle));
 
   return (
     <div
@@ -40,18 +43,39 @@ function PalettePanel() {
         onMouseDown={(event) => event.stopPropagation()}
         className="mt-16 flex max-h-full w-full min-w-0 max-w-lg flex-col gap-3 rounded-lg border border-border bg-surface p-3"
       >
-        <h2 id="command-palette-title" className="text-fg">
-          命令
+        <h2 id="command-palette-title" className="text-sm font-semibold text-fg">
+          搜索节点或命令
         </h2>
         <input
           autoFocus
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
-          placeholder="筛选命令"
+          placeholder="搜索节点或命令"
           aria-label="筛选命令"
           className="h-11 w-full min-w-0 rounded-lg border border-border bg-bg px-3 text-fg placeholder:text-muted"
         />
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto">
+          {nodes.length > 0 ? (
+            <section className="flex flex-col gap-1">
+              <h3 className="text-muted">节点</h3>
+              <ul className="flex flex-col gap-1">
+                {nodes.map((object) => (
+                  <li key={object.objectId}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        select(object.objectId);
+                        togglePalette(false);
+                      }}
+                      className="min-h-11 w-full rounded-lg border border-border bg-bg px-3 text-left text-fg"
+                    >
+                      {object.title}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
           {matched.length === 0 ? <p className="text-muted">没有命中</p> : null}
           {GROUPS.map((group) => {
             const commands = matched.filter((command) => command.group === group.id);

@@ -22,7 +22,8 @@ import {
   visibleObjects,
   type Checkpoint,
 } from "@/lib/evosim/engine/wave3";
-import { GDD_PATH, GDD_TEXT, SEED_OBJECTS, SEED_TAGS, TAG_LIBRARY, WORKSPACE_ID } from "@/lib/evosim/seed";
+import { ORDER_OBJECTS, ORDER_TAGS } from "@/lib/evosim/order";
+import { TAG_LIBRARY, WORKSPACE_ID } from "@/lib/evosim/seed";
 import type {
   AcceptanceRow,
   CommandId,
@@ -37,38 +38,14 @@ import type {
 } from "@/lib/evosim/types";
 import { LAYOUTS, OP_AUTH_LABEL, ROLE_LABEL } from "@/lib/evosim/types";
 
-function withGddSource(objects: OntologyObject[]): OntologyObject[] {
-  const id = identityFromText(GDD_PATH, GDD_TEXT);
-  if (!id.ok) return objects;
-  return objects.map((object) =>
-    object.objectId === "doc-gdd"
-      ? {
-          ...object,
-          sources: [
-            {
-              path: id.identity.path,
-              kind: id.identity.kind,
-              sampledHash: id.identity.sampledHash,
-              integrityHash: id.identity.integrityHash,
-              sourceRevision: id.identity.integrityHash,
-              chunkAnchor: "h1",
-              stale: false,
-            },
-          ],
-        }
-      : object,
-  );
-}
-
 function diagnose(objects: OntologyObject[]): Diagnostic[] {
   return objects.flatMap((object) => validateObject(object, objects));
 }
 
-const initialObjects = recompute(withGddSource(SEED_OBJECTS));
+const initialObjects = recompute(ORDER_OBJECTS);
 
 const initialTabs: WorkspaceTab[] = [
-  { id: "tab-combat", title: "战斗系统", pinned: true, layout: "hierarchy", query: "" },
-  { id: "tab-search", title: "检索", pinned: false, layout: "free", query: "结算" },
+  { id: "tab-order", title: "订单履约", pinned: true, layout: "hierarchy", query: "" },
 ];
 
 type State = {
@@ -156,22 +133,22 @@ function viewFor(objects: OntologyObject[], tags: Record<string, string[]>, quer
 
 export const useEvosim = create<State>((set, get) => ({
   objects: initialObjects,
-  tags: { ...SEED_TAGS },
-  selectedId: "sys-combat",
+  tags: { ...ORDER_TAGS },
+  selectedId: "order-service",
   layout: "hierarchy",
   query: "",
-  ...viewFor(initialObjects, SEED_TAGS, "", "developer"),
+  ...viewFor(initialObjects, ORDER_TAGS, "", "developer"),
   paletteOpen: false,
   searchFocusNonce: 0,
   tabs: initialTabs,
-  activeTabId: "tab-combat",
+  activeTabId: "tab-order",
   diagnostics: diagnose(initialObjects),
   notice: null,
   ragStatus: null,
   owlText: "",
   acceptance: [],
-  filePath: GDD_PATH,
-  fileText: GDD_TEXT,
+  filePath: "design/order-service.md",
+  fileText: "# 订单服务\n统一管理订单的创建、支付与履约。\n",
   role: "developer",
   opAuth: "auto_accept_edit",
   auditOk: true,

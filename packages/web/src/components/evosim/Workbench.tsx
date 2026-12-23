@@ -1,21 +1,23 @@
+import { useState } from "react";
 import { GraphCanvas } from "@/components/evosim/canvas/GraphCanvas";
 import { CommandPalette } from "@/components/evosim/chrome/CommandPalette";
-import { GuardRail } from "@/components/evosim/chrome/GuardRail";
 import { Inspector } from "@/components/evosim/chrome/Inspector";
 import { SideSearch } from "@/components/evosim/chrome/SideSearch";
 import { TopBar } from "@/components/evosim/chrome/TopBar";
+import { useEvosim } from "@/lib/evosim/store";
 
 export function Workbench() {
+  const selectedId = useEvosim((state) => state.selectedId);
+  const [closedFor, setClosedFor] = useState<string | null>(null);
+  const open = Boolean(selectedId) && closedFor !== selectedId;
+
   return (
-    <main className="flex h-dvh flex-col overflow-hidden bg-bg text-fg">
+    <main className="flex h-dvh flex-col overflow-hidden bg-white text-fg">
       <TopBar />
-      <GuardRail />
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
+      <div className="flex min-h-0 flex-1">
         <SideSearch />
-        <section className="relative h-80 min-w-0 shrink-0 border-border lg:h-auto lg:min-h-0 lg:flex-1 lg:shrink lg:border-x">
-          <GraphCanvas />
-        </section>
-        <Inspector />
+        <GraphCanvas />
+        <Inspector open={open} onClose={() => setClosedFor(selectedId)} />
       </div>
       <CommandPalette />
     </main>

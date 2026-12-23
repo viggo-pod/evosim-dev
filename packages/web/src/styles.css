@@ -1,0 +1,41 @@
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap");
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #f5f7fb;
+  --color-surface: #ffffff;
+  --color-fg: #1c2434;
+  --color-muted: #8b93a7;
+  --color-primary: #2f6bff;
+  --color-primary-fg: #ffffff;
+  --color-danger: #e15d45;
+  --color-border: #e6e9f2;
+  --color-canvas: #f7f8fc;
+  --font-sans: "Inter", "PingFang SC", "Noto Sans SC", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --radius-lg: 0.9rem;
+}
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--color-bg);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    overflow: hidden;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+.canvas-dots {
+  background-color: var(--color-canvas);
+  background-image: radial-gradient(#d7dde8 1.1px, transparent 1.1px);
+  background-size: 18px 18px;
+}

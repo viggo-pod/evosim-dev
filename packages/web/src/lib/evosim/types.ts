@@ -80,21 +80,21 @@ export const RELATION_RULES: {
 ];
 
 export const LAYOUTS = [
-  { id: "free", label: "Free Workflow", editable: true },
-  { id: "hierarchy", label: "Hierarchy", editable: false },
-  { id: "radial", label: "Radial", editable: false },
-  { id: "mindmap", label: "Mind Map", editable: false },
-  { id: "timeline", label: "Timeline", editable: false },
-  { id: "fishbone", label: "Fishbone", editable: false },
-  { id: "org", label: "Org Chart", editable: false },
-  { id: "force", label: "Force", editable: false },
-  { id: "circular", label: "Circular", editable: false },
-  { id: "catalog", label: "Catalog", editable: false },
-  { id: "swimlane", label: "Swimlane", editable: false },
-  { id: "sequence", label: "Sequence", editable: false },
-  { id: "gantt", label: "Gantt", editable: false },
-  { id: "bipartite", label: "Bipartite", editable: false },
-  { id: "concentric", label: "Concentric", editable: false },
+  { id: "hierarchy", label: "层级树", editable: false },
+  { id: "mindmap", label: "思维导图", editable: false },
+  { id: "free", label: "自由画布", editable: true },
+  { id: "radial", label: "径向", editable: false },
+  { id: "timeline", label: "时间轴", editable: false },
+  { id: "fishbone", label: "鱼骨", editable: false },
+  { id: "org", label: "组织", editable: false },
+  { id: "force", label: "力导", editable: false },
+  { id: "circular", label: "环形", editable: false },
+  { id: "catalog", label: "目录", editable: false },
+  { id: "swimlane", label: "泳道", editable: false },
+  { id: "sequence", label: "时序", editable: false },
+  { id: "gantt", label: "甘特", editable: false },
+  { id: "bipartite", label: "二分", editable: false },
+  { id: "concentric", label: "同心", editable: false },
 ] as const;
 
 export type LayoutId = (typeof LAYOUTS)[number]["id"];
@@ -110,6 +110,18 @@ export type Relation = {
   id: string;
   kind: RelationKind;
   targetId: string;
+  label?: string;
+};
+
+export type NodeGroup = "design" | "code" | "document";
+export type NodeIcon = "doc" | "cart" | "api" | "clock" | "hub" | "flow" | "pay" | "box" | "truck";
+
+export type NodeFace = {
+  group: NodeGroup;
+  subtitle: string;
+  slug: string;
+  icon: NodeIcon;
+  source: string;
 };
 
 export type SourceRef = {
@@ -138,6 +150,7 @@ export type OntologyObject = {
     status: "draft" | "committed";
     accessLevel?: AccessLevel;
   };
+  face?: NodeFace;
   x: number;
   y: number;
 };

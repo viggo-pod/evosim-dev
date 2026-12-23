@@ -1,41 +1,28 @@
+import { Download, Lock, Minus, Plus, Scan, Waypoints } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
+import { orderScene } from "@/components/evosim/canvas/orderLayout";
+import { layoutGraph, VIEW_H, VIEW_W, type NodeBox } from "@/components/evosim/canvas/layout";
+import { NodeGlyph } from "@/components/evosim/face";
 import { layoutEditable, useEvosim } from "@/lib/evosim/store";
 import { visibleObjects } from "@/lib/evosim/engine/wave3";
-import { LAYOUTS, STATUS_LABEL } from "@/lib/evosim/types";
-import {
-  VIEWBOX,
-  VIEW_H,
-  VIEW_W,
-  edgePath,
-  layoutGraph,
-  type Guide,
-  type NodeBox,
-} from "@/components/evosim/canvas/layout";
-
-function truncateTitle(title: string, max: number) {
-  const chars = Array.from(title);
-  if (chars.length <= max) return title;
-  return `${chars.slice(0, max).join("")}…`;
-}
-
-function titleForWidth(title: string, width: number) {
-  const fitted = Math.max(4, Math.floor((width - 22) / 12));
-  return truncateTitle(title, Math.min(10, fitted));
-}
-
-function pointFromClient(svg: SVGSVGElement, clientX: number, clientY: number) {
-  const point = svg.createSVGPoint();
-  point.x = clientX;
-  point.y = clientY;
-  const matrix = svg.getScreenCTM();
-  if (!matrix) return { x: clientX, y: clientY };
-  const local = point.matrixTransform(matrix.inverse());
-  return { x: local.x, y: local.y };
-}
+import { LAYOUTS } from "@/lib/evosim/types";
+import type { LayoutId, OntologyObject } from "@/lib/evosim/types";
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
+}
+
+function port(box: NodeBox, toward: NodeBox) {
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+  const tx = toward.x + toward.w / 2;
+  const ty = toward.y + toward.h / 2;
+  const dx = tx - cx;
+  const dy = ty - cy;
+  if (Math.abs(dx) > Math.abs(dy)) {
+    return { x: dx > 0 ? box.x + box.w : box.x, y: cy };
+  }
+  return { x: cx, y: dy > 0 ? box.y + box.h : box.y };
 }
 
 export function GraphCanvas() {
@@ -45,321 +32,269 @@ export function GraphCanvas() {
   const selectedId = useEvosim((state) => state.selectedId);
   const layout = useEvosim((state) => state.layout);
   const highlightedIds = useEvosim((state) => state.highlightedIds);
-  const tags = useEvosim((state) => state.tags);
   const select = useEvosim((state) => state.select);
-  const moveNode = useEvosim((state) => state.moveNode);
-  const [dense, setDense] = useState(false);
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const dragCleanup = useRef<(() => void) | null>(null);
-  const model = useMemo(() => layoutGraph(layout, objects), [layout, objects]);
-  const highlighted = useMemo(() => new Set(highlightedIds), [highlightedIds]);
-  const editable = layoutEditable(layout);
-  const layoutLabel = LAYOUTS.find((item) => item.id === layout)?.label ?? layout;
+  const setLayout = useEvosim((state) => state.setLayout);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const [frame, setFrame] = useState({ w: 1100, h: 700 });
+  const [zoom, setZoom] = useState(1);
+  const [minimap, setMinimap] = useState(false);
 
   useEffect(() => {
-    return () => dragCleanup.current?.();
+    const node = frameRef.current;
+    if (!node) return;
+    const update = () => setFrame({ w: node.clientWidth, h: node.clientHeight });
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
   }, []);
 
+  const scene = useMemo(() => {
+    const faced = objects.length > 0 && objects.every((object) => object.face);
+    if (faced && (layout === "hierarchy" || layout === "mindmap")) {
+      return orderScene(layout, frame.w >= 980);
+    }
+    const model = layoutGraph(layout, objects);
+    return { w: VIEW_W, h: VIEW_H, boxes: model.boxes };
+  }, [frame.w, layout, objects]);
+
+  const fit = useMemo(() => {
+    const pad = 28;
+    const availW = Math.max(frame.w - pad * 2, 200);
+    const availH = Math.max(frame.h - pad * 2, 200);
+    const scale = Math.min(availW / scene.w, availH / scene.h);
+    return { width: scene.w * scale, height: scene.h * scale, scale };
+  }, [frame.h, frame.w, scene.h, scene.w]);
+
   const edges = useMemo(() => {
-    const raw: { id: string; kind: string; sourceId: string; targetId: string }[] = [];
+    const raw: { id: string; label: string; sourceId: string; targetId: string }[] = [];
     for (const object of objects) {
-      if (!model.boxes.has(object.objectId)) continue;
+      const source = scene.boxes.get(object.objectId);
+      if (!source) continue;
       for (const relation of object.relations) {
-        if (!model.boxes.has(relation.targetId)) continue;
+        const target = scene.boxes.get(relation.targetId);
+        if (!target) continue;
         raw.push({
           id: relation.id,
-          kind: relation.kind,
+          label: relation.label ?? relation.kind,
           sourceId: object.objectId,
           targetId: relation.targetId,
         });
       }
     }
-    const totals = new Map<string, number>();
-    for (const edge of raw) {
-      const key =
-        edge.sourceId < edge.targetId
-          ? `${edge.sourceId}|${edge.targetId}`
-          : `${edge.targetId}|${edge.sourceId}`;
-      totals.set(key, (totals.get(key) ?? 0) + 1);
-    }
-    const seen = new Map<string, number>();
     return raw
       .map((edge) => {
-        const key =
-          edge.sourceId < edge.targetId
-            ? `${edge.sourceId}|${edge.targetId}`
-            : `${edge.targetId}|${edge.sourceId}`;
-        const slot = seen.get(key) ?? 0;
-        seen.set(key, slot + 1);
-        const source = model.boxes.get(edge.sourceId);
-        const target = model.boxes.get(edge.targetId);
+        const source = scene.boxes.get(edge.sourceId);
+        const target = scene.boxes.get(edge.targetId);
         if (!source || !target) return null;
-        const hot = edge.sourceId === selectedId || edge.targetId === selectedId;
-        const linked =
-          highlighted.size === 0 || highlighted.has(edge.sourceId) || highlighted.has(edge.targetId);
+        const from = port(source, target);
+        const to = port(target, source);
+        const dx = to.x - from.x;
+        const dy = to.y - from.y;
+        const c1x = from.x + dx * 0.45;
+        const c1y = from.y;
+        const c2x = to.x - dx * 0.45;
+        const c2y = to.y;
         return {
           ...edge,
-          hot,
-          linked,
-          d: edgePath(source, target, slot, totals.get(key) ?? 1, dense),
+          d: `M ${from.x} ${from.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${to.x} ${to.y}`,
+          lx: (from.x + to.x) / 2,
+          ly: (from.y + to.y) / 2,
         };
       })
-      .filter((edge): edge is NonNullable<typeof edge> => edge !== null)
-      .sort((a, b) => Number(a.hot) - Number(b.hot));
-  }, [dense, highlighted, model.boxes, objects, selectedId]);
+      .filter((edge) => edge !== null);
+  }, [objects, scene.boxes]);
 
-  function onCanvasClick(event: ReactMouseEvent<SVGSVGElement>) {
-    const target = event.target;
-    if (!(target instanceof Element)) return;
-    if (target.closest("[data-node-id]")) return;
-    select(null);
-  }
+  const highlighted = useMemo(() => new Set(highlightedIds), [highlightedIds]);
+  const editable = layoutEditable(layout);
 
-  function onNodePointerDown(event: ReactPointerEvent<SVGGElement>, id: string, box: NodeBox) {
-    event.stopPropagation();
-    select(id);
-    if (layout !== "free") return;
-    const svg = svgRef.current;
-    if (!svg) return;
-    const origin = pointFromClient(svg, event.clientX, event.clientY);
-    const offsetX = origin.x - box.x;
-    const offsetY = origin.y - box.y;
-    dragCleanup.current?.();
-    let moved = false;
-    const move = (ev: PointerEvent) => {
-      if (useEvosim.getState().layout !== "free") return;
-      const current = svgRef.current;
-      if (!current) return;
-      const point = pointFromClient(current, ev.clientX, ev.clientY);
-      const x = clamp(Math.round(point.x - offsetX), 0, Math.max(0, VIEW_W - box.w));
-      const y = clamp(Math.round(point.y - offsetY), 0, Math.max(0, VIEW_H - box.h));
-      if (!moved && Math.hypot(x - box.x, y - box.y) < 3) return;
-      moved = true;
-      moveNode(id, x, y);
-    };
-    const end = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
-      dragCleanup.current = null;
-    };
-    dragCleanup.current = end;
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", end);
-    window.addEventListener("pointercancel", end);
+  function exportSvg() {
+    const parts = edges.map(
+      (edge) =>
+        `<path d="${edge.d}" fill="none" stroke="#c5cad6" stroke-width="1.4"/><text x="${edge.lx}" y="${edge.ly}" text-anchor="middle" font-size="12" fill="#667085">${edge.label}</text>`,
+    );
+    const cards = objects
+      .map((object) => {
+        const box = scene.boxes.get(object.objectId);
+        if (!box) return "";
+        return `<rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" rx="16" fill="#fff" stroke="${object.objectId === selectedId ? "#2f6bff" : "#e6e9f2"}"/><text x="${box.x + 56}" y="${box.y + 32}" font-size="14" fill="#1c2434">${object.title}</text>`;
+      })
+      .join("");
+    const svg = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${scene.w} ${scene.h}">${parts.join("")}${cards}</svg>`;
+    const blob = new Blob([svg], { type: "image/svg+xml" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "订单履约.svg";
+    link.click();
+    URL.revokeObjectURL(url);
   }
 
   return (
-    <div className="absolute inset-0 overflow-hidden">
-      <svg
-        ref={svgRef}
-        data-layout={layout}
-        viewBox={VIEWBOX}
-        width="100%"
-        height="100%"
-        className="absolute inset-0 h-full w-full"
-        onClick={onCanvasClick}
-        role="group"
-        aria-label="本体图"
+    <div ref={frameRef} className="canvas-dots relative min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div
+        className="absolute top-1/2 left-1/2"
+        style={{
+          width: fit.width,
+          height: fit.height,
+          transform: `translate(-50%, -50%) scale(${zoom})`,
+        }}
       >
-        <rect data-canvas-bg="" x={0} y={0} width={VIEW_W} height={VIEW_H} fill="var(--color-bg)" />
-        {dense ? null : (
-          <g pointerEvents="none">
-            {model.guides.map((guide, index) => (
-              <GuideShape key={`${guide.kind}-${index}`} guide={guide} />
-            ))}
-          </g>
-        )}
-        <g>
+        <svg viewBox={`0 0 ${scene.w} ${scene.h}`} className="absolute inset-0 h-full w-full">
+          <defs>
+            <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+              <path d="M 0 0 L 6 3 L 0 6" fill="none" stroke="#b7beca" strokeWidth="1.2" />
+            </marker>
+          </defs>
           {edges.map((edge) => (
-            <path
-              key={`${edge.sourceId}-${edge.id}-${edge.targetId}`}
-              d={edge.d}
-              data-edge-id={edge.id}
-              data-edge-kind={edge.kind}
-              fill="none"
-              stroke={edge.hot ? "var(--color-primary)" : "var(--color-border)"}
-              strokeWidth={edge.hot ? 2 : 1.25}
-              strokeOpacity={dense ? 0.35 : edge.linked ? 1 : 0.15}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
+            <g key={edge.id}>
+              <path
+                d={edge.d}
+                data-edge-id={edge.id}
+                fill="none"
+                stroke="#c5cad6"
+                strokeWidth={1.6}
+                markerEnd="url(#arrow)"
+              />
+              <foreignObject x={edge.lx - 28} y={edge.ly - 12} width={56} height={24}>
+                <div className="flex h-6 items-center justify-center">
+                  <span className="rounded-md bg-white px-1.5 py-0.5 text-[11px] text-[#667085] shadow-sm">
+                    {edge.label}
+                  </span>
+                </div>
+              </foreignObject>
+            </g>
           ))}
-        </g>
+        </svg>
         {objects.map((object) => {
-          const box = model.boxes.get(object.objectId);
-          if (!box) return null;
+          const box = scene.boxes.get(object.objectId);
+          if (!box || !object.face) return null;
           const selected = object.objectId === selectedId;
-          const marked = highlighted.has(object.objectId);
-          const dim = highlighted.size > 0 && !selected && !marked;
-          const objectTags = tags[object.objectId] ?? [];
-          const tip =
-            objectTags.length > 0 ? `${object.title} (${objectTags.join("、")})` : object.title;
-          const cx = box.x + box.w / 2;
-          const cy = box.y + box.h / 2;
+          const dim = highlighted.size > 0 && !selected && !highlighted.has(object.objectId);
           return (
-            <g
+            <button
               key={object.objectId}
+              type="button"
               data-node-id={object.objectId}
-              data-node-type={object.objectType}
-              onPointerDown={(event) => onNodePointerDown(event, object.objectId, box)}
-              onClick={(event) => {
-                event.stopPropagation();
-                select(object.objectId);
-              }}
+              onClick={() => select(object.objectId)}
+              className={`absolute flex items-center gap-3 rounded-2xl border bg-white px-3 text-left shadow-[0_8px_24px_rgba(28,36,52,0.06)] ${
+                selected ? "border-primary ring-4 ring-primary/10" : "border-[#e7ebf3]"
+              } ${dim ? "opacity-35" : ""}`}
               style={{
-                cursor: layout === "free" ? "grab" : "pointer",
-                touchAction: layout === "free" ? "none" : "auto",
-                opacity: dim ? 0.28 : 1,
+                left: (box.x / scene.w) * fit.width,
+                top: (box.y / scene.h) * fit.height,
+                width: (box.w / scene.w) * fit.width,
+                height: (box.h / scene.h) * fit.height,
               }}
             >
-              <title>{tip}</title>
-              {dense ? (
-                <circle
-                  cx={cx}
-                  cy={cy}
-                  r={3}
-                  fill={selected || marked ? "var(--color-primary)" : "var(--color-muted)"}
-                  stroke={selected || marked ? "var(--color-primary)" : "var(--color-border)"}
-                  strokeWidth={selected || marked ? 2 : 1}
-                />
-              ) : (
-                <>
-                  {marked ? (
-                    <rect
-                      x={box.x - 4}
-                      y={box.y - 4}
-                      width={box.w + 8}
-                      height={box.h + 8}
-                      rx={14}
-                      fill="none"
-                      stroke="var(--color-primary)"
-                      strokeWidth={1.5}
-                    />
-                  ) : null}
-                  <rect
-                    x={box.x}
-                    y={box.y}
-                    width={box.w}
-                    height={box.h}
-                    rx={12}
-                    fill="var(--color-surface)"
-                    stroke={selected ? "var(--color-primary)" : "var(--color-border)"}
-                    strokeWidth={selected ? 2 : 1}
-                  />
-                  <clipPath id={`clip-${object.objectId}`}>
-                    <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={12} />
-                  </clipPath>
-                  <g clipPath={`url(#clip-${object.objectId})`} pointerEvents="none">
-                    <text
-                      x={box.x + 12}
-                      y={box.y + 18}
-                      fill="var(--color-muted)"
-                      fontFamily="var(--font-sans)"
-                      fontSize={11}
-                    >
-                      {object.objectType}
-                    </text>
-                    <text
-                      x={box.x + 12}
-                      y={box.y + 38}
-                      fill="var(--color-fg)"
-                      fontFamily="var(--font-sans)"
-                      fontSize={14}
-                    >
-                      {titleForWidth(object.title, box.w)}
-                    </text>
-                    <text
-                      x={box.x + 12}
-                      y={box.y + 56}
-                      fill="var(--color-muted)"
-                      fontFamily="var(--font-mono)"
-                      fontSize={11}
-                    >
-                      {STATUS_LABEL[object.properties.status]}
-                    </text>
-                  </g>
-                </>
-              )}
-            </g>
+              <NodeGlyph icon={object.face.icon} group={object.face.group} selected={selected} />
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-semibold text-fg">{object.title}</span>
+                <span className="block truncate text-xs text-muted">{object.face.subtitle}</span>
+              </span>
+            </button>
           );
         })}
-      </svg>
-      <div
-        className="pointer-events-auto absolute top-3 left-3 z-10 flex max-w-full flex-wrap items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-fg"
-        onClick={(event) => event.stopPropagation()}
-        onPointerDown={(event) => event.stopPropagation()}
+      </div>
+
+      <div className="absolute top-3 left-3 z-10 flex items-center gap-2">
+        <label className="flex h-9 items-center gap-2 rounded-xl border border-border bg-white px-2.5 text-sm shadow-sm">
+          <Waypoints className="size-4 text-muted" aria-hidden />
+          <select
+            aria-label="布局"
+            value={layout}
+            onChange={(event) => setLayout(event.target.value as LayoutId)}
+            className="bg-transparent text-fg outline-none"
+          >
+            {LAYOUTS.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-2.5 text-sm text-muted shadow-sm">
+          <Lock className="size-3.5" aria-hidden />
+          {editable ? "可编辑" : "只读"}
+        </span>
+      </div>
+
+      <button
+        type="button"
+        onClick={exportSvg}
+        className="absolute top-3 right-3 z-10 inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-3 text-sm text-fg shadow-sm"
       >
-        <span>{layoutLabel}</span>
-        <span className="text-muted">{editable ? "可拖动" : "只读布局"}</span>
-        <span className="font-mono text-muted">节点 {objects.length}</span>
+        <Download className="size-4" aria-hidden />
+        导出
+      </button>
+
+      {minimap ? <Minimap scene={scene} objects={objects} selectedId={selectedId} /> : null}
+
+      <div className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-border bg-white px-1.5 py-1 shadow-sm">
+        <button type="button" aria-label="缩小" className="inline-flex size-8 items-center justify-center rounded-lg text-muted" onClick={() => setZoom((value) => clamp(Number((value - 0.08).toFixed(2)), 0.55, 1.6))}>
+          <Minus className="size-4" />
+        </button>
+        <span className="w-12 text-center text-sm text-fg">{Math.round(zoom * 100)}%</span>
+        <button type="button" aria-label="放大" className="inline-flex size-8 items-center justify-center rounded-lg text-muted" onClick={() => setZoom((value) => clamp(Number((value + 0.08).toFixed(2)), 0.55, 1.6))}>
+          <Plus className="size-4" />
+        </button>
+        <button type="button" aria-label="适配" className="inline-flex size-8 items-center justify-center rounded-lg text-muted" onClick={() => setZoom(1)}>
+          <Scan className="size-4" />
+        </button>
         <button
           type="button"
-          aria-pressed={dense}
-          className={`rounded-lg border px-3 py-2 text-sm ${dense ? "border-primary text-primary" : "border-border text-fg"}`}
-          onClick={() => setDense((value) => !value)}
+          aria-label="缩略图"
+          aria-pressed={minimap}
+          className={`inline-flex size-8 items-center justify-center rounded-lg ${minimap ? "bg-primary text-white" : "text-muted"}`}
+          onClick={() => setMinimap((value) => !value)}
         >
-          密集预览
+          <MapIcon />
         </button>
-        {dense ? (
-          <span className="min-w-0 text-muted">
-            ≥1000 节点策略：简化点阵（未加载 Cytoscape.js）
-          </span>
-        ) : null}
       </div>
     </div>
   );
 }
 
-function GuideShape({ guide }: { guide: Guide }) {
-  if (guide.kind === "line") {
-    return (
-      <line
-        x1={guide.x1}
-        y1={guide.y1}
-        x2={guide.x2}
-        y2={guide.y2}
-        stroke="var(--color-border)"
-        strokeWidth={1}
-        strokeDasharray={guide.dashed ? "5 7" : undefined}
-      />
-    );
-  }
-  if (guide.kind === "rect") {
-    return (
-      <rect
-        x={guide.x}
-        y={guide.y}
-        width={guide.w}
-        height={guide.h}
-        rx={12}
-        fill="var(--color-surface)"
-        stroke="var(--color-border)"
-      />
-    );
-  }
-  if (guide.kind === "ellipse") {
-    return (
-      <ellipse
-        cx={guide.cx}
-        cy={guide.cy}
-        rx={guide.rx}
-        ry={guide.ry}
-        fill="none"
-        stroke="var(--color-border)"
-        strokeDasharray="4 8"
-      />
-    );
-  }
+function MapIcon() {
   return (
-    <text
-      x={guide.x}
-      y={guide.y}
-      fill="var(--color-muted)"
-      fontFamily="var(--font-sans)"
-      fontSize={12}
-    >
-      {guide.text}
-    </text>
+    <svg viewBox="0 0 16 16" className="size-4" aria-hidden>
+      <rect x="1" y="1" width="14" height="14" rx="2" fill="none" stroke="currentColor" />
+      <rect x="3" y="8" width="4" height="2" fill="currentColor" />
+      <rect x="8" y="4" width="4" height="2" fill="currentColor" />
+    </svg>
+  );
+}
+
+function Minimap({
+  scene,
+  objects,
+  selectedId,
+}: {
+  scene: { w: number; h: number; boxes: Map<string, NodeBox> };
+  objects: OntologyObject[];
+  selectedId: string | null;
+}) {
+  return (
+    <div className="absolute bottom-16 left-4 z-10 h-24 w-36 overflow-hidden rounded-xl border border-border bg-white shadow-sm">
+      <svg viewBox={`0 0 ${scene.w} ${scene.h}`} className="h-full w-full">
+        <rect width={scene.w} height={scene.h} fill="#f7f8fc" />
+        {objects.map((object) => {
+          const box = scene.boxes.get(object.objectId);
+          if (!box) return null;
+          const tone = object.face?.group === "document" ? "#f5a524" : object.face?.group === "code" ? "#7c5cbf" : "#2f6bff";
+          return (
+            <rect
+              key={object.objectId}
+              x={box.x}
+              y={box.y}
+              width={box.w}
+              height={box.h}
+              rx={12}
+              fill={object.objectId === selectedId ? tone : "#e7ebf3"}
+            />
+          );
+        })}
+      </svg>
+    </div>
   );
 }
