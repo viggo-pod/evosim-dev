@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useEvosim } from "@/lib/evosim/store";
 import { t } from "@/lib/evosim/i18n";
 import { toCanvas } from "@/lib/evosim/engine/canvasExchange";
+import { snapshotReceipts } from "@/lib/evosim/engine/formats";
 import { COMMANDS } from "@/lib/evosim/types";
 
 const GROUPS = [
@@ -60,7 +61,7 @@ function PalettePanel() {
           aria-label="筛选命令"
           className="h-11 w-full min-w-0 rounded-lg border border-border bg-bg px-3 text-fg placeholder:text-muted"
         />
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
             className="h-9 flex-1 rounded-lg border border-border text-sm"
@@ -115,6 +116,29 @@ function PalettePanel() {
               }}
             />
           </label>
+          <button
+            type="button"
+            className="h-9 flex-1 rounded-lg border border-border text-sm"
+            onClick={() => {
+              const receipt = snapshotReceipts(
+                objects.map((object) => ({
+                  id: object.objectId,
+                  title: object.title,
+                  summary: object.properties.summary,
+                })),
+              );
+              const blob = new Blob([receipt.html], { type: "text/html" });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement("a");
+              link.href = url;
+              link.download = "订单履约.html";
+              link.click();
+              URL.revokeObjectURL(url);
+              togglePalette(false);
+            }}
+          >
+            HTML
+          </button>
         </div>
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto">
           {nodes.length > 0 ? (

@@ -2,9 +2,17 @@ import { useMemo, useState } from "react";
 import { suggest } from "@/lib/evosim/engine/actions";
 import { listPerspectives } from "@/lib/evosim/engine/assets";
 import { passphraseOk } from "@/lib/evosim/engine/byok";
+import { recommend, runCli } from "@/lib/evosim/engine/cliRoute";
+import { pickEngine } from "@/lib/evosim/engine/graphEngine";
+import { createSession } from "@/lib/evosim/engine/locks";
+import { commitChanges } from "@/lib/evosim/engine/commitPipeline";
+import { createDraft } from "@/lib/evosim/engine/draft";
+import { runReasoning } from "@/lib/evosim/engine/reasoning";
+import { createRuns } from "@/lib/evosim/engine/workflowRun";
 import { searchHybrid, type Doc } from "@/lib/evosim/engine/hybrid";
 import { ShortcutStack } from "@/lib/evosim/engine/shortcuts";
 import { viewTrace, type Turn } from "@/lib/evosim/engine/trace";
+import { useEvosim } from "@/lib/evosim/store";
 
 const DOCS: Doc[] = [
   {
@@ -42,6 +50,9 @@ export function EngineSheet() {
   const [query, setQuery] = useState("支付");
   const [mode, setMode] = useState<"trajectory" | "causal">("trajectory");
   const [password, setPassword] = useState("");
+  const [lockNote, setLockNote] = useState("未锁定");
+  const [failures, setFailures] = useState(0);
+  const objects = useEvosim((state) => state.objects);
   const found = useMemo(() => searchHybrid(DOCS, query), [query]);
   const suggestions = useMemo(
     () =>
@@ -108,6 +119,74 @@ export function EngineSheet() {
         />
         <span>{password.length === 0 ? "" : passphraseOk(password) ? "可用" : "太弱"}</span>
       </label>
+      <p className="mt-2 text-sm text-muted">
+        图引擎 {pickEngine(objects.length) === "svg" ? "SVG" : "Cytoscape"} · 满 1000 节点切换
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button
+          type="button"
+          className="h-9 rounded-xl border border-border px-3 text-sm"
+          onClick={() => {
+            const session = createSession();
+            session.lock("a", ["order-service"]);
+            const second = session.lock("b", ["order-service"]);
+            setLockNote(second.ok ? "锁定失败" : second.error);
+          }}
+        >
+          抢锁
+        </button>
+        <button
+          type="button"
+          className="h-9 rounded-xl border border-border px-3 text-sm"
+          onClick={() => setFailures((count) => count + 1)}
+        >
+          CLI 失败
+        </button>
+      </div>
+      <p className="mt-1 text-sm text-muted">
+        {lockNote} · {recommend("code").cli} · {runCli({ scene: "code", failures }).ok ? "多代理" : "已降级为单代理"}
+      </p>
+      <p className="mt-1 text-sm text-muted">
+        {(() => {
+          const result = runReasoning({
+            question: "谁负责支付",
+            domain: "order",
+            sources: [
+              { id: "pay", domain: "order", text: "支付网关", citation: "design/pay.md" },
+              { id: "other", domain: "game", text: "战斗", citation: "gdd/battle.md" },
+              { id: "bare", domain: "order", text: "猜测", citation: "" },
+            ],
+          });
+          if (!result.ok) return result.error;
+          return `${result.conclusions[0]?.citation ?? ""} · 扣配额`;
+        })()}
+      </p>
+      <p className="mt-2 text-sm text-muted">
+        {(() => {
+          const session = createDraft({
+            nodes: [{ id: "order-service", title: "订单服务", parentId: null, revision: 1 }],
+            edges: [],
+          });
+          const conflict = session.commit({ "order-service": 0 });
+          const committed = commitChanges({
+            before: [{ id: "pay", props: { status: "待支付", owner: "订单" } }],
+            after: [{ id: "pay", props: { owner: "订单", status: "已支付" } }],
+            actor: "editor",
+            at: "12:00",
+          });
+          const runs = createRuns();
+          const steps = [
+            { id: "read", needs: [] },
+            { id: "judge", needs: ["read"] },
+          ];
+          runs.submit({ key: "pay", digest: "abc", steps });
+          const again = runs.submit({ key: "pay", digest: "abc", steps });
+          const draftText = conflict.ok ? "已提交" : conflict.error;
+          const field = committed.provenance[0]?.delta ?? "无变更";
+          const replay = again.ok && again.reused ? "重放同一运行" : "重放失败";
+          return `${draftText} · ${field} · ${replay}`;
+        })()}
+      </p>
     </section>
   );
 }

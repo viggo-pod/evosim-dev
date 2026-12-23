@@ -4,6 +4,7 @@ import { orderScene } from "@/components/evosim/canvas/orderLayout";
 import { layoutGraph, VIEW_H, VIEW_W, type NodeBox } from "@/components/evosim/canvas/layout";
 import { NodeGlyph } from "@/components/evosim/face";
 import { layoutEditable, useEvosim } from "@/lib/evosim/store";
+import { pickEngine } from "@/lib/evosim/engine/graphEngine";
 import { layoutLabel, nodeCopy, relLabel, t } from "@/lib/evosim/i18n";
 import { visibleObjects } from "@/lib/evosim/engine/wave3";
 import { LAYOUTS } from "@/lib/evosim/types";
@@ -231,6 +232,7 @@ export function GraphCanvas() {
         <span className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 text-sm text-muted shadow-sm">
           <Lock className="size-3.5" aria-hidden />
           {editable ? t(locale, "editable") : t(locale, "readonly")}
+          <span className="text-fg">{pickEngine(objects.length) === "svg" ? "SVG" : "Cytoscape"}</span>
         </span>
       </div>
 
