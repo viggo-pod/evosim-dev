@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useEvosim } from "@/lib/evosim/store";
 import { t } from "@/lib/evosim/i18n";
+import { toCanvas } from "@/lib/evosim/engine/canvasExchange";
 import { COMMANDS } from "@/lib/evosim/types";
 
 const GROUPS = [
@@ -78,6 +79,23 @@ function PalettePanel() {
             }}
           >
             {t(locale, "evolve")}
+          </button>
+          <button
+            type="button"
+            className="h-9 flex-1 rounded-lg border border-border text-sm"
+            onClick={() => {
+              const doc = toCanvas(objects, { spec: "json-canvas-1.0" });
+              const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement("a");
+              link.href = url;
+              link.download = "订单履约.canvas";
+              link.click();
+              URL.revokeObjectURL(url);
+              togglePalette(false);
+            }}
+          >
+            Canvas
           </button>
         </div>
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto">

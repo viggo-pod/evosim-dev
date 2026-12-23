@@ -1,5 +1,6 @@
 import { Pin, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { AccessSheet } from "@/components/evosim/chrome/AccessSheet";
 import { t } from "@/lib/evosim/i18n";
 import { useEvosim } from "@/lib/evosim/store";
 
@@ -13,6 +14,7 @@ export function TabStrip() {
   const activateTab = useEvosim((state) => state.activateTab);
   const reorder = useEvosim((state) => state.reorderTabs);
   const [dragId, setDragId] = useState<string | null>(null);
+  const [accessOpen, setAccessOpen] = useState(false);
 
   useEffect(() => {
     return useEvosim.subscribe((state) => {
@@ -25,6 +27,7 @@ export function TabStrip() {
   }, []);
 
   return (
+    <div className="relative">
     <div className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-surface px-2">
       {tabs.map((tab) => {
         const active = tab.id === activeTabId;
@@ -82,6 +85,19 @@ export function TabStrip() {
       >
         <Plus className="size-4" />
       </button>
+      <button
+        type="button"
+        onClick={() => setAccessOpen((value) => !value)}
+        className={`ml-auto h-7 shrink-0 rounded-lg px-2 text-sm ${accessOpen ? "bg-selected text-primary" : "text-muted hover:bg-soft"}`}
+      >
+        {locale === "en" ? "Access" : "权限"}
+      </button>
+    </div>
+    {accessOpen ? (
+      <div className="absolute top-9 right-2 z-30 w-[22rem] max-w-[calc(100%-1rem)] shadow-lg">
+        <AccessSheet />
+      </div>
+    ) : null}
     </div>
   );
 }

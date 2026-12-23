@@ -1,4 +1,4 @@
-import { Code2 } from "lucide-react";
+import { Code2, X } from "lucide-react";
 import { FaceIcon, GROUP_ICON } from "@/components/evosim/face";
 import { groupLabel, nodeCopy, t } from "@/lib/evosim/i18n";
 import { visibleObjects } from "@/lib/evosim/engine/wave3";
@@ -13,6 +13,8 @@ export function SideSearch() {
   const selectedId = useEvosim((state) => state.selectedId);
   const select = useEvosim((state) => state.select);
   const locale = useEvosim((state) => state.locale);
+  const query = useEvosim((state) => state.query);
+  const setQuery = useEvosim((state) => state.setQuery);
   const visible = visibleObjects(objects, role).filter((object) => object.face);
   const relations = visible.reduce((count, object) => count + object.relations.length, 0);
 
@@ -20,6 +22,28 @@ export function SideSearch() {
     <aside className="hidden h-full w-72 shrink-0 flex-col border-r border-border bg-surface xl:flex">
       <div className="flex items-center justify-between px-4 pt-4 pb-2">
         <h2 className="text-sm font-semibold text-fg">{t(locale, "catalog")}</h2>
+      </div>
+      <div className="px-4 pb-2">
+        <div className="relative">
+          <input
+            type="text"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={t(locale, "search")}
+            aria-label={t(locale, "search")}
+            className={`h-9 w-full rounded-lg border border-border bg-soft px-3 text-sm text-fg placeholder:text-muted ${query !== "" ? "pr-8" : ""}`}
+          />
+          {query !== "" ? (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              aria-label={t(locale, "closePanel")}
+              className="absolute top-1/2 right-1.5 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted hover:text-fg"
+            >
+              <X className="size-3.5" aria-hidden />
+            </button>
+          ) : null}
+        </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {GROUPS.map((group) => {
