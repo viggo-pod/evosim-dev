@@ -32,6 +32,8 @@ export function GraphCanvas() {
   const selectedId = useEvosim((state) => state.selectedId);
   const layout = useEvosim((state) => state.layout);
   const highlightedIds = useEvosim((state) => state.highlightedIds);
+  const impactIds = useEvosim((state) => state.impactIds);
+  const toggleWave4 = useEvosim((state) => state.toggleWave4);
   const select = useEvosim((state) => state.select);
   const setLayout = useEvosim((state) => state.setLayout);
   const frameRef = useRef<HTMLDivElement | null>(null);
@@ -106,6 +108,7 @@ export function GraphCanvas() {
   }, [objects, scene.boxes]);
 
   const highlighted = useMemo(() => new Set(highlightedIds), [highlightedIds]);
+  const impacted = useMemo(() => new Set(impactIds), [impactIds]);
   const editable = layoutEditable(layout);
 
   function exportSvg() {
@@ -170,7 +173,8 @@ export function GraphCanvas() {
           const box = scene.boxes.get(object.objectId);
           if (!box || !object.face) return null;
           const selected = object.objectId === selectedId;
-          const dim = highlighted.size > 0 && !selected && !highlighted.has(object.objectId);
+          const marked = highlighted.has(object.objectId) || impacted.has(object.objectId);
+          const dim = (highlighted.size > 0 || impacted.size > 0) && !selected && !marked;
           return (
             <button
               key={object.objectId}
@@ -217,6 +221,13 @@ export function GraphCanvas() {
           <Lock className="size-3.5" aria-hidden />
           {editable ? "可编辑" : "只读"}
         </span>
+        <button
+          type="button"
+          onClick={() => toggleWave4()}
+          className="inline-flex h-9 items-center rounded-xl border border-border bg-white px-2.5 text-sm text-fg shadow-sm"
+        >
+          推演
+        </button>
       </div>
 
       <button

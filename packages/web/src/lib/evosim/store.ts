@@ -82,6 +82,8 @@ type State = {
   blockers: string[];
   conflictName: string | null;
   wave3: AcceptanceRow[];
+  wave4Open: boolean;
+  impactIds: string[];
   select: (id: string | null) => void;
   setLayout: (layout: LayoutId) => void;
   setQuery: (query: string) => void;
@@ -90,7 +92,7 @@ type State = {
   moveNode: (id: string, x: number, y: number) => void;
   trySetTitle: (id: string, title: string) => void;
   trySetStatus: (id: string, status: OntologyObject["properties"]["status"]) => void;
-  tryAddRelation: (fromId: string, kind: RelationKind, targetId: string) => void;
+  tryAddRelation: (fromId: string, kind: RelationKind, targetId: string, label?: string) => void;
   setObjectTags: (id: string, tags: string[]) => void;
   writeFile: (text: string) => void;
   acceptFileRevision: () => void;
@@ -118,6 +120,8 @@ type State = {
   rollback: (steps: number) => void;
   probeMcp: (bind: string, tls: boolean) => void;
   runWave3: () => void;
+  toggleWave4: (open?: boolean) => void;
+  setImpactIds: (ids: string[]) => void;
 };
 
 const GUARD_PATH = "notes/design.md";
@@ -164,6 +168,8 @@ export const useEvosim = create<State>((set, get) => ({
   blockers: [],
   conflictName: null,
   wave3: [],
+  wave4Open: false,
+  impactIds: [],
   select: (id) => set({ selectedId: id }),
   setLayout: (layout) =>
     set((state) => ({
@@ -245,14 +251,14 @@ export const useEvosim = create<State>((set, get) => ({
       notice: "状态已更新，父系统完成度已重算。",
     });
   },
-  tryAddRelation: (fromId, kind, targetId) => {
+  tryAddRelation: (fromId, kind, targetId, label) => {
     const next = get().objects.map((object) =>
       object.objectId === fromId
         ? {
             ...object,
             relations: [
               ...object.relations,
-              { id: `tmp-${kind}-${targetId}`, kind, targetId },
+              { id: `tmp-${kind}-${targetId}`, kind, targetId, label },
             ],
           }
         : object,
@@ -587,6 +593,8 @@ export const useEvosim = create<State>((set, get) => ({
     const passed = rows.filter((row) => row.pass).length;
     set({ wave3: rows, notice: `Wave 3 验收 ${passed}/${rows.length}。` });
   },
+  toggleWave4: (open) => set((state) => ({ wave4Open: open ?? !state.wave4Open })),
+  setImpactIds: (ids) => set({ impactIds: ids }),
 }));
 
 export function layoutEditable(layout: LayoutId) {
