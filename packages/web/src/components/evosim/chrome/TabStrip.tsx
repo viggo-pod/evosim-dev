@@ -1,6 +1,7 @@
 import { Pin, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AccessSheet } from "@/components/evosim/chrome/AccessSheet";
+import { EngineSheet } from "@/components/evosim/chrome/EngineSheet";
 import { t } from "@/lib/evosim/i18n";
 import { useEvosim } from "@/lib/evosim/store";
 
@@ -14,7 +15,7 @@ export function TabStrip() {
   const activateTab = useEvosim((state) => state.activateTab);
   const reorder = useEvosim((state) => state.reorderTabs);
   const [dragId, setDragId] = useState<string | null>(null);
-  const [accessOpen, setAccessOpen] = useState(false);
+  const [panel, setPanel] = useState<"access" | "engine" | null>(null);
 
   useEffect(() => {
     return useEvosim.subscribe((state) => {
@@ -87,15 +88,22 @@ export function TabStrip() {
       </button>
       <button
         type="button"
-        onClick={() => setAccessOpen((value) => !value)}
-        className={`ml-auto h-7 shrink-0 rounded-lg px-2 text-sm ${accessOpen ? "bg-selected text-primary" : "text-muted hover:bg-soft"}`}
+        onClick={() => setPanel((value) => (value === "access" ? null : "access"))}
+        className={`ml-auto h-7 shrink-0 rounded-lg px-2 text-sm ${panel === "access" ? "bg-selected text-primary" : "text-muted hover:bg-soft"}`}
       >
         {locale === "en" ? "Access" : "权限"}
       </button>
+      <button
+        type="button"
+        onClick={() => setPanel((value) => (value === "engine" ? null : "engine"))}
+        className={`h-7 shrink-0 rounded-lg px-2 text-sm ${panel === "engine" ? "bg-selected text-primary" : "text-muted hover:bg-soft"}`}
+      >
+        {locale === "en" ? "Engine" : "引擎"}
+      </button>
     </div>
-    {accessOpen ? (
+    {panel ? (
       <div className="absolute top-9 right-2 z-30 w-[22rem] max-w-[calc(100%-1rem)] shadow-lg">
-        <AccessSheet />
+        {panel === "access" ? <AccessSheet /> : <EngineSheet />}
       </div>
     ) : null}
     </div>
