@@ -9,6 +9,8 @@ import { commitChanges } from "@/lib/evosim/engine/commitPipeline";
 import { createDraft } from "@/lib/evosim/engine/draft";
 import { runReasoning } from "@/lib/evosim/engine/reasoning";
 import { createRuns } from "@/lib/evosim/engine/workflowRun";
+import { vacuumSnapshot } from "@/lib/evosim/engine/searchAlign";
+import { preflightUndo } from "@/lib/evosim/engine/undoPreflight";
 import { searchHybrid, type Doc } from "@/lib/evosim/engine/hybrid";
 import { ShortcutStack } from "@/lib/evosim/engine/shortcuts";
 import { viewTrace, type Turn } from "@/lib/evosim/engine/trace";
@@ -185,6 +187,19 @@ export function EngineSheet() {
           const field = committed.provenance[0]?.delta ?? "无变更";
           const replay = again.ok && again.reused ? "重放同一运行" : "重放失败";
           return `${draftText} · ${field} · ${replay}`;
+        })()}
+      </p>
+      <p className="mt-1 text-sm text-muted">
+        {(() => {
+          const blocked = vacuumSnapshot({
+            blockers: [],
+            docs: [{ id: "pay", title: "支付", body: "支付网关" }],
+            integrityOk: true,
+          });
+          const drift = preflightUndo({ expectedHash: "abc", actualHash: "zzz", pathOccupied: false });
+          const align = blocked.ok ? "索引已对齐" : blocked.error;
+          const undo = drift.ok ? "可回退" : drift.flag;
+          return `${align} · ${undo}`;
         })()}
       </p>
     </section>
