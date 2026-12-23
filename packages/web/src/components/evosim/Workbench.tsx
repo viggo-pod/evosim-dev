@@ -6,6 +6,7 @@ import { Inspector } from "@/components/evosim/chrome/Inspector";
 import { SideSearch } from "@/components/evosim/chrome/SideSearch";
 import { Wave4Panel } from "@/components/evosim/chrome/Wave4Panel";
 import { Wave5Panel } from "@/components/evosim/chrome/Wave5Panel";
+import { TabStrip } from "@/components/evosim/chrome/TabStrip";
 import { TopBar } from "@/components/evosim/chrome/TopBar";
 import { useEvosim } from "@/lib/evosim/store";
 
@@ -20,6 +21,7 @@ export function Workbench() {
     <main className="flex h-dvh flex-col overflow-hidden bg-bg text-fg">
       <Appearance />
       <TopBar />
+      <TabStrip />
       <div className="relative flex min-h-0 flex-1">
         <SideSearch />
         <GraphCanvas />

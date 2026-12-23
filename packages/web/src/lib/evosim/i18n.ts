@@ -60,6 +60,9 @@ const copy = {
     pending: "待运行",
     done: "完成",
     noGaps: "没有开放缺口。",
+    newTab: "新建标签",
+    pinTab: "固定标签",
+    closeTab: "关闭标签",
   },
   en: {
     catalog: "Catalog",
@@ -117,6 +120,9 @@ const copy = {
     pending: "Pending",
     done: "Done",
     noGaps: "No open gaps.",
+    newTab: "New tab",
+    pinTab: "Pin tab",
+    closeTab: "Close tab",
   },
 } as const;
 

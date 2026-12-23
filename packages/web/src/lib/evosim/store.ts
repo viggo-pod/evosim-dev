@@ -12,6 +12,7 @@ import {
   validateObject,
 } from "@/lib/evosim/engine";
 import { readLocale, readTheme, type Locale, type ThemeMode } from "@/lib/evosim/i18n";
+import { readTabSession, reorderTabs } from "@/lib/evosim/tabs";
 import {
   bindMcp,
   pushCheckpoint,
@@ -45,9 +46,12 @@ function diagnose(objects: OntologyObject[]): Diagnostic[] {
 
 const initialObjects = recompute(ORDER_OBJECTS);
 
-const initialTabs: WorkspaceTab[] = [
+const savedTabs = readTabSession(typeof sessionStorage === "undefined" ? null : sessionStorage.getItem("evosim.tabs"));
+const initialTabs: WorkspaceTab[] = savedTabs?.tabs ?? [
   { id: "tab-order", title: "订单履约", pinned: true, layout: "hierarchy", query: "" },
 ];
+const initialActive = savedTabs?.activeTabId ?? initialTabs[0]?.id ?? "tab-order";
+const initialTab = initialTabs.find((tab) => tab.id === initialActive) ?? initialTabs[0];
 
 type State = {
   objects: OntologyObject[];
@@ -110,6 +114,7 @@ type State = {
   closeTab: (id: string) => void;
   pinTab: (id: string) => void;
   activateTab: (id: string) => void;
+  reorderTabs: (fromId: string, toId: string) => void;
   setRole: (role: Role) => void;
   setOpAuth: (opAuth: OpAuth) => void;
   setAuditOk: (auditOk: boolean) => void;
@@ -146,13 +151,13 @@ export const useEvosim = create<State>((set, get) => ({
   objects: initialObjects,
   tags: { ...ORDER_TAGS },
   selectedId: "order-service",
-  layout: "hierarchy",
-  query: "",
-  ...viewFor(initialObjects, ORDER_TAGS, "", "developer"),
+  layout: initialTab?.layout ?? "hierarchy",
+  query: initialTab?.query ?? "",
+  ...viewFor(initialObjects, ORDER_TAGS, initialTab?.query ?? "", "developer"),
   paletteOpen: false,
   searchFocusNonce: 0,
   tabs: initialTabs,
-  activeTabId: "tab-order",
+  activeTabId: initialActive,
   diagnostics: diagnose(initialObjects),
   notice: null,
   ragStatus: null,
@@ -401,7 +406,7 @@ export const useEvosim = create<State>((set, get) => ({
       const id = `tab-${state.tabs.length + 1}`;
       const tab: WorkspaceTab = {
         id,
-        title: `视图 ${state.tabs.length + 1}`,
+        title: state.locale === "en" ? `View ${state.tabs.length + 1}` : `视图 ${state.tabs.length + 1}`,
         pinned: false,
         layout: state.layout,
         query: state.query,
@@ -438,6 +443,7 @@ export const useEvosim = create<State>((set, get) => ({
       ...viewFor(get().objects, get().tags, tab.query, get().role),
     });
   },
+  reorderTabs: (fromId, toId) => set((state) => ({ tabs: reorderTabs(state.tabs, fromId, toId) })),
   setRole: (role) => {
     const state = get();
     const visible = visibleObjects(state.objects, role);
