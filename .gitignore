@@ -1,0 +1,17 @@
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Environment & secrets
+.env
+.env.*
+
+# Logs & build artifacts
+*.log
+node_modules/
+dist/
+.vite/
+target/

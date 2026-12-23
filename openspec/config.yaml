@@ -1,0 +1,59 @@
+schema: spec-driven
+
+context: |
+  Language: zh
+  All artifacts must be written in zh.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  Project: EvoSim（演化推演 — Project Evolution & Sandbox Simulation System，一体化 Monorepo `evosim-dev`）
+  - 仓库与技术栈：统一单仓 https://github.com/viggo-pod/evosim-dev（本地 `/root/codespace/projects/evosim-dev`），同时承载 OpenSpec 规格文档与源码实现——10 个零 Tauri Rust 核心 crate（MSRV 1.95、`sqlx 0.9`、`axum 0.8`、`rmcp 3.9`、`lancedb 0.42` + `arrow 59`、`ts-rs 12` + `schemars 1.2`）+ React / TypeScript / ReactFlow 前端工作台（AGPL-3.0 移植代码隔离于 `packages/web/src/vendor-agpl/tagspaces-core/`）。
+  - 定位：基于知识图谱引擎、多 Agent 协同、DAG→DSL→LLM 工作流编排与本体增强生成（OAG）的中台核心系统，双模式覆盖「Evolution 0→1 系统设计」与「Simulation 沙盘推演 + 质量根因反推」。
+  - 三 App 生态边界：消费 ApiForge 的文档解析/RAG 外部知识库查询接口（F8，EvoSim 不承载外部 RAG 引擎）与 CLI 调度（A4/A5）；对外通过编排服务 API 与推演模板接口（`POST /reasoning/run`）服务 OmniWatch 等下游消费方。
+  - 版本能力分层（功能边界，全栈开源实现）：
+    - 2.x 稳定基座：F9 知识图谱与 15 种多布局渲染（1k+ 节点切换 Cytoscape.js）、F3 四合一图内语义搜索、F4 DAG→DSL→LLM 工作流编排、F5 多 Agent 并行与多 CLI 协同（子树锁定 + worktree 隔离 + 合并队列）、F6 Gap Detection 与主动建议、F2 沙盘推演、F8 外部 RAG 检索消费、F10 浏览器式多任务窗口，以及 4 个策略扩展接口预留（LayoutStrategy / SearchStrategy / AgentStrategy / WorkflowStepStrategy）。
+    - 3.x 演化与生态能力：A1 演化模式（0→1，Phase 0→3 + 质量门 aggregate >= 75 且无维度 < 40）、A2 行业预设 Agent 角色库、A4 ApiForge 调度器、A5 代码库/图谱快照与产出项目接口资产导出。
+    - 4.x 治理与交互保障：B3 质量追溯与图谱更新审计、B8 用户自定义节点草稿态编辑、B9 提交修改 5 步 AI 工作流与 Checkpoint 双通道回退、B10 编辑器创造模式（全量 YAML/JSON 列表型可扩展组件 + 沙箱）、B11 多模型管理 Admin Panel 与 BYOK、B12 全局命令面板（⌘K/Ctrl+P）、六角色 RBAC 权限体系。
+    - 5.x OAG 与可选扩展：C17 本体对象模型 + Schema 注册表 + KAG 双向互索引、C13 确定性逻辑工具（ImpactPropagationEngine）、C14 Gap→Action 动作闭环、C15 推演链双视图可见性（Trajectory + 决策因果链）、C16 检索权限护栏（检索期强制按 `governance.accessLevel` 过滤 + 五档操作授权）、C18 图谱关联检索、C19 三合一全文/语义/对象检索（含 Domain Mapping + KAG 概念对齐 + NL2Ontology）、C1 插件化与策略落地、C2 LLM-as-Judge T3 对比评分、C3 双层记忆中枢深度集成（TencentDB Agent Memory + Graphiti）、C4 画布 AI 生图。
+
+  Open-Source License & 4-Repo Reuse Baseline (STRICT):
+  - 上游需求基线文档：`/root/codespace/docs/feature/evosim-feature-analysis.md`
+  - EvoSim 为 100% 开源项目，整体采用 **AGPL-3.0** 发布（遵守 AGPL-3.0 §13 网络服务源码提供义务）。
+  - 四大本地源码复用基座（所有引用路径与符号必须经本地一手源码核验）：
+    1. `knovum`（MIT · `main` · `d9e0bf1` · https://github.com/madebyzan/knovum · `/root/codespace/source-code/knowledge-graphs/knovum`）：Rust 后端/MCP/事务主蓝本 — Space Grant 双模式鉴权（`authorization.rs` / `agent_mcp_server/access.rs`）、13 类 blocker 静默期快照与 FTS5 索引对齐（`backup.rs`）、JSON Canvas 1.0 交换（`canvas_exchange/`）、Action 注册执行与契约生成（`actions/` / `action_execution/` / `contract_codegen/`）、本地 MCP 网关与审计（`local_gateway/`）。
+    2. `spacedrive`（Apache-2.0 · `main` · `c3523cc` · https://github.com/spacedriveapp/spacedrive · `/root/codespace/source-code/dev-tools-verticals/spacedrive`）：VDFS 内容身份与并发写内核 — 双层哈希 `ContentIdentity`（`sampled_hash` + `integrity_hash` + 27 类 `ContentKind`）、乐观锁 `expect.content_hash` + `conflict_name()` + 受保护路径黑名单 + `undo id`（`ops/agent_write/`）、声明式 `DecisionSchema`（`choice`/`score`/`noul` 对接 LLM-as-Judge）、混合检索流水线（`ops/search/`）。
+    3. `mind-map`（SimpleMindMap · MIT · `main` · `5ee941d` · https://github.com/wanglin2/mind-map · `/root/codespace/source-code/editors-charts/mind-map`）：纯前端多布局与命令历史 — `Command.js` 历史快照栈、时间轴/鱼骨图/组织架构等 7+1 布局（`layouts/`）、关联线/外框/搜索/导出插件（`plugins/`）、Markdown/XMind 双向解析（`parse/`）。
+    4. `tagspaces`（AGPL-3.0 Core / `@tagspaces/*` MIT · `develop` · `c5c3aac` · https://github.com/tagspaces/tagspaces · `/root/codespace/source-code/dev-tools-verticals/tagspaces`）：无锁边车标签与本地文件治理 — 工作区作用域标签库（`taglibrary-utils.ts`）、Zod 对象 Schema（`zodObjects.ts`）、缩略图缓存与本地检索（`thumbsgenerator.ts` / `search.ts`）、跨位置导入导出与 OS 标签桥接（`export-import-utils.ts` / `macUserTags.ts`）、开源 `grid`/`list` 视角。
+  - **零污染红线（NON-NEGOTIABLE）**：严禁以任何形式复制、导入、引用或依赖 `tagspacespro/` 目录或 `@tagspacespro/*` 商业包；严禁滥用 TagSpaces 商标；复用 MIT 源码须保留 `LICENSE` 声明，复用 Apache-2.0 源码须保留 `LICENSE`、`NOTICE` 及修改说明。
+
+  Core Engineering & Architectural Invariants:
+  - 统一编辑与落盘原则：草稿态编辑（B8）未提交不落盘、不触发 AI 工作流；提交修改（B9）前强制通过静默期门禁（Quiescent Backup）与 Schema 校验；支持 Canonical Diff 与前后端双通道 Checkpoint 回退。
+  - Fail-Closed 安全原则：C16 检索权限护栏在检索执行层按 `governance.accessLevel` 与 Space Grant 过滤，绝不允许无权数据进入 LLM 上下文后再做输出清洗；多 Agent 写入强制携带 `expect.content_hash` 并校验受保护路径黑名单。
+  - 确定性与证据原则：C13 影响传播与数值计算由确定性引擎执行，LLM 仅做解释与报告生成；推演报告与 LLM-as-Judge（T1/T2/T3）输出必须携带证据引用链。
+  - 编码与文档规范：正文与代码注释使用中文，标识符/路径/OpenSpec 关键字使用英文；持久化文档仅描述系统终态本体，不混入对话变更叙述。
+
+rules:
+  proposal:
+    - 必须明确划分 In Scope 与 Out of Scope，并标注关联的 EvoSim 功能编号（如 F2-F10 / A1-A5 / B3, B8-B12 / C1-C4, C13-C19）及所属版本层（2.x/3.x/4.x/5.x）
+    - 必须显式列出涉及的四仓源码复用模块与许可证合规边界，确认零 `tagspacespro/` 污染及 MIT / Apache-2.0 NOTICE / AGPL-3.0 归属要求
+    - 必须给出对应验收标准与测试用例映射（参考 evosim-feature-analysis.md 的 Acceptance Criteria 与 TC-02..TC-27）
+  specs:
+    - 保持 OpenSpec 结构化标题（ADDED/MODIFIED/REMOVED Requirements, Scenario）与 SHALL/MUST/SHOULD/MAY 关键字
+    - 每条 Requirement 至少包含 1 个可测试的 WHEN/THEN Scenario，并覆盖正常路径、边界/异常降级路径与权限/并发安全门禁
+    - 引用的数据契约（JSON/YAML Schema、API 端点、Rust/TS 符号）必须与 GLOSSARY.md 及 docs/reuse/ 源码核验矩阵保持一致
+  design:
+    - 使用纯 ASCII 框图（+ - | -->）绘制组件架构、数据流与时序图，避免对齐漂移
+    - 显式标注直接移植（Direct Port）、适配改造（Adapt）、依赖引入（Dependency）或自研模块边界，并注明一手核验的上游源码路径与符号
+    - 必须包含失败模式、并发冲突/静默期门禁、向后兼容与数据迁移策略说明
+  tasks:
+    - 按依赖层级分组（Contracts/Schemas -> Rust Core/Storage/Auth -> Orchestration/Search/Judge -> Web/Canvas/Tag UI -> Cross-App Bridge -> Compliance & Verification）
+    - 必须包含自动化许可合规扫描（禁止 `tagspacespro/` 残留与 NOTICE 校验）、单元测试、往返/集成测试与对应 TC-* 验收检查项
+
+operations:
+  apply:
+    guidance:
+      - 实施任何复用模块前先核对 docs/reuse/ 源码矩阵与对应 ADR，禁止未经核验直接猜测上游接口
+      - 每次交付前执行构建、单测与 tagspacespro 零污染检查，测试摘要保持简洁并如实报告
+  archive:
+    guidance:
+      - 归档前确认 Delta Specs 已完整同步至 openspec/specs/<capability>/spec.md 且 openspec validate --all --strict 通过
+      - 在归档摘要中列出已闭合的 EvoSim 功能编号、验证门禁结果与遗留跟进项
