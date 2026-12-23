@@ -12,6 +12,7 @@ import {
   type IndustryId,
 } from "@/lib/evosim/engine/wave5";
 import { useEvosim } from "@/lib/evosim/store";
+import { t } from "@/lib/evosim/i18n";
 import type { AcceptanceRow } from "@/lib/evosim/types";
 
 const INDUSTRIES: { id: IndustryId; label: string }[] = [
@@ -24,15 +25,16 @@ const INDUSTRIES: { id: IndustryId; label: string }[] = [
 
 export function Wave5Panel() {
   const toggleWave5 = useEvosim((state) => state.toggleWave5);
+  const locale = useEvosim((state) => state.locale);
   const [note, setNote] = useState("选一个行业模板。质量门和 pre-goal 不通过时不会生成代码。");
   const [rows, setRows] = useState<AcceptanceRow[]>([]);
 
   return (
-    <section className="absolute inset-x-0 bottom-0 z-20 max-h-[46%] overflow-y-auto border-t border-border bg-white px-4 py-3 shadow-[0_-8px_24px_rgba(28,36,52,0.06)]">
+    <section className="absolute inset-x-0 bottom-0 z-20 max-h-[46%] overflow-y-auto border-t border-border bg-surface px-4 py-3 shadow-[0_-8px_24px_rgba(28,36,52,0.06)]">
       <div className="mb-2 flex items-center justify-between gap-3">
-        <h2 className="text-sm font-semibold">演化</h2>
+        <h2 className="text-sm font-semibold">{t(locale, "evolve")}</h2>
         <button type="button" onClick={() => toggleWave5(false)} className="text-sm text-muted">
-          关闭
+          {t(locale, "closePanel")}
         </button>
       </div>
       <p className="text-sm text-muted">{note}</p>
@@ -47,7 +49,7 @@ export function Wave5Panel() {
               setNote(`${industry.label}：${pack.skills.join("、")}。标签 ${pack.tags.map((tag) => tag.name).join("、")} 只读。`);
             }}
           >
-            {industry.label}
+            {locale === "zh" ? industry.label : { ecommerce: "Commerce", manufacturing: "Manufacturing", iot: "IoT", game: "Game", compliance: "Compliance" }[industry.id]}
           </button>
         ))}
       </div>
@@ -60,7 +62,7 @@ export function Wave5Panel() {
             setNote(weak.ok ? "不应生成" : `已拦住：${weak.failures.join("、")}`);
           }}
         >
-          试一次低质量生成
+          {t(locale, "weakGen")}
         </button>
         <button
           type="button"
@@ -70,7 +72,7 @@ export function Wave5Panel() {
             setNote(ready.ok ? `已生成 ${ready.result}` : ready.failures.join("、"));
           }}
         >
-          生成 result
+          {t(locale, "genResult")}
         </button>
         <button
           type="button"
@@ -80,7 +82,7 @@ export function Wave5Panel() {
             setNote(rag.ok ? `外部检索走 ${rag.mode}，引用 ${rag.hits[0]?.citations[0] ?? ""}` : rag.error);
           }}
         >
-          外部检索
+          {t(locale, "external")}
         </button>
         <button
           type="button"
@@ -90,7 +92,7 @@ export function Wave5Panel() {
             setNote(`队列 ${jobs.callbacks.length} 个任务，最后完成于 ${jobs.callbacks.at(-1)?.at ?? 0}`);
           }}
         >
-          排队列
+          {t(locale, "queue")}
         </button>
         <button
           type="button"
@@ -106,7 +108,7 @@ export function Wave5Panel() {
             setNote(suggestions.join("；"));
           }}
         >
-          迁入记忆
+          {t(locale, "memory")}
         </button>
         <button
           type="button"
@@ -121,7 +123,7 @@ export function Wave5Panel() {
             );
           }}
         >
-          流式出图
+          {t(locale, "image")}
         </button>
         <button
           type="button"
@@ -133,7 +135,7 @@ export function Wave5Panel() {
             setNote(`Wave 5 验收 ${passed}/${next.length}。`);
           }}
         >
-          跑 Wave 5
+          {t(locale, "runWave5")}
         </button>
       </div>
       {rows.length > 0 ? (

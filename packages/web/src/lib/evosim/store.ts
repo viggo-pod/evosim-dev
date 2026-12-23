@@ -11,6 +11,7 @@ import {
   runAcceptance,
   validateObject,
 } from "@/lib/evosim/engine";
+import { readLocale, readTheme, type Locale, type ThemeMode } from "@/lib/evosim/i18n";
 import {
   bindMcp,
   pushCheckpoint,
@@ -85,6 +86,8 @@ type State = {
   wave4Open: boolean;
   wave5Open: boolean;
   impactIds: string[];
+  themeMode: ThemeMode;
+  locale: Locale;
   select: (id: string | null) => void;
   setLayout: (layout: LayoutId) => void;
   setQuery: (query: string) => void;
@@ -124,6 +127,8 @@ type State = {
   toggleWave4: (open?: boolean) => void;
   toggleWave5: (open?: boolean) => void;
   setImpactIds: (ids: string[]) => void;
+  setThemeMode: (mode: ThemeMode) => void;
+  setLocale: (locale: Locale) => void;
 };
 
 const GUARD_PATH = "notes/design.md";
@@ -173,6 +178,8 @@ export const useEvosim = create<State>((set, get) => ({
   wave4Open: false,
   wave5Open: false,
   impactIds: [],
+  themeMode: readTheme(),
+  locale: readLocale(),
   select: (id) => set({ selectedId: id }),
   setLayout: (layout) =>
     set((state) => ({
@@ -607,6 +614,14 @@ export const useEvosim = create<State>((set, get) => ({
       return { wave5Open, wave4Open: wave5Open ? false : state.wave4Open };
     }),
   setImpactIds: (ids) => set({ impactIds: ids }),
+  setThemeMode: (mode) => {
+    localStorage.setItem("evosim.theme", mode);
+    set({ themeMode: mode });
+  },
+  setLocale: (locale) => {
+    localStorage.setItem("evosim.locale", locale);
+    set({ locale });
+  },
 }));
 
 export function layoutEditable(layout: LayoutId) {

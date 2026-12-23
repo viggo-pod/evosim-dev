@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useEvosim } from "@/lib/evosim/store";
+import { t } from "@/lib/evosim/i18n";
 import { COMMANDS } from "@/lib/evosim/types";
 
 const GROUPS = [
@@ -15,6 +16,9 @@ function PalettePanel() {
   const runCommand = useEvosim((state) => state.runCommand);
   const objects = useEvosim((state) => state.objects);
   const select = useEvosim((state) => state.select);
+  const toggleWave4 = useEvosim((state) => state.toggleWave4);
+  const toggleWave5 = useEvosim((state) => state.toggleWave5);
+  const locale = useEvosim((state) => state.locale);
   const [filter, setFilter] = useState("");
 
   useEffect(() => {
@@ -44,7 +48,7 @@ function PalettePanel() {
         className="mt-16 flex max-h-full w-full min-w-0 max-w-lg flex-col gap-3 rounded-lg border border-border bg-surface p-3"
       >
         <h2 id="command-palette-title" className="text-sm font-semibold text-fg">
-          搜索节点或命令
+          {t(locale, "search")}
         </h2>
         <input
           autoFocus
@@ -54,6 +58,28 @@ function PalettePanel() {
           aria-label="筛选命令"
           className="h-11 w-full min-w-0 rounded-lg border border-border bg-bg px-3 text-fg placeholder:text-muted"
         />
+        <div className="flex gap-2">
+          <button
+            type="button"
+            className="h-9 flex-1 rounded-lg border border-border text-sm"
+            onClick={() => {
+              toggleWave4(true);
+              togglePalette(false);
+            }}
+          >
+            {t(locale, "simulate")}
+          </button>
+          <button
+            type="button"
+            className="h-9 flex-1 rounded-lg border border-border text-sm"
+            onClick={() => {
+              toggleWave5(true);
+              togglePalette(false);
+            }}
+          >
+            {t(locale, "evolve")}
+          </button>
+        </div>
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto">
           {nodes.length > 0 ? (
             <section className="flex flex-col gap-1">
@@ -82,7 +108,9 @@ function PalettePanel() {
             if (commands.length === 0) return null;
             return (
               <section key={group.id} className="flex flex-col gap-1">
-                <h3 className="text-muted">{group.label}</h3>
+                <h3 className="text-muted">
+                  {locale === "zh" ? group.label : { layout: "Layout", search: "Search", goto: "Go to", export: "Export", help: "Help" }[group.id]}
+                </h3>
                 <ul className="flex flex-col gap-1">
                   {commands.map((command) => (
                     <li key={command.id}>

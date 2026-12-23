@@ -10,18 +10,18 @@ type Scene = {
 };
 
 const vertical: Scene = {
-  w: 1040,
-  h: 900,
+  w: 900,
+  h: 760,
   nodes: {
-    "settle-spec": [400, 20],
-    "settle-page": [70, 176],
-    "order-api": [400, 176],
-    "timeout-policy": [730, 176],
-    "order-service": [400, 400],
-    "order-state": [70, 620],
-    "pay-gateway": [400, 620],
-    "stock-hold": [730, 620],
-    "ship-flow": [730, 770],
+    "settle-spec": [356, 16],
+    "settle-page": [24, 150],
+    "order-api": [356, 150],
+    "timeout-policy": [688, 150],
+    "order-service": [356, 340],
+    "order-state": [24, 530],
+    "pay-gateway": [356, 530],
+    "stock-hold": [688, 530],
+    "ship-flow": [688, 668],
   },
 };
 
@@ -42,12 +42,12 @@ const wide: Scene = {
 };
 
 function placeMindmap(): Scene {
-  const w = 1100;
-  const h = 760;
+  const w = 920;
+  const h = 660;
   const cx = w / 2;
-  const cy = h / 2 + 10;
-  const rx = 400;
-  const ry = 280;
+  const cy = h / 2;
+  const rx = 300;
+  const ry = 210;
   const around: [string, number][] = [
     ["order-state", -90],
     ["pay-gateway", -40],

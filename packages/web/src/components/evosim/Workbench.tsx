@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { GraphCanvas } from "@/components/evosim/canvas/GraphCanvas";
+import { Appearance } from "@/components/evosim/chrome/Appearance";
 import { CommandPalette } from "@/components/evosim/chrome/CommandPalette";
 import { Inspector } from "@/components/evosim/chrome/Inspector";
 import { SideSearch } from "@/components/evosim/chrome/SideSearch";
@@ -16,7 +17,8 @@ export function Workbench() {
   const open = Boolean(selectedId) && closedFor !== selectedId;
 
   return (
-    <main className="flex h-dvh flex-col overflow-hidden bg-white text-fg">
+    <main className="flex h-dvh flex-col overflow-hidden bg-bg text-fg">
+      <Appearance />
       <TopBar />
       <div className="relative flex min-h-0 flex-1">
         <SideSearch />

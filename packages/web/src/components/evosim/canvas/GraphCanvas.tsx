@@ -4,6 +4,7 @@ import { orderScene } from "@/components/evosim/canvas/orderLayout";
 import { layoutGraph, VIEW_H, VIEW_W, type NodeBox } from "@/components/evosim/canvas/layout";
 import { NodeGlyph } from "@/components/evosim/face";
 import { layoutEditable, useEvosim } from "@/lib/evosim/store";
+import { layoutLabel, nodeCopy, relLabel, t } from "@/lib/evosim/i18n";
 import { visibleObjects } from "@/lib/evosim/engine/wave3";
 import { LAYOUTS } from "@/lib/evosim/types";
 import type { LayoutId, OntologyObject } from "@/lib/evosim/types";
@@ -35,6 +36,7 @@ export function GraphCanvas() {
   const impactIds = useEvosim((state) => state.impactIds);
   const toggleWave4 = useEvosim((state) => state.toggleWave4);
   const toggleWave5 = useEvosim((state) => state.toggleWave5);
+  const locale = useEvosim((state) => state.locale);
   const select = useEvosim((state) => state.select);
   const setLayout = useEvosim((state) => state.setLayout);
   const frameRef = useRef<HTMLDivElement | null>(null);
@@ -79,7 +81,7 @@ export function GraphCanvas() {
         if (!target) continue;
         raw.push({
           id: relation.id,
-          label: relation.label ?? relation.kind,
+          label: relLabel(locale, relation.label ?? relation.kind),
           sourceId: object.objectId,
           targetId: relation.targetId,
         });
@@ -106,10 +108,11 @@ export function GraphCanvas() {
         };
       })
       .filter((edge) => edge !== null);
-  }, [objects, scene.boxes]);
+  }, [locale, objects, scene.boxes]);
 
   const highlighted = useMemo(() => new Set(highlightedIds), [highlightedIds]);
   const impacted = useMemo(() => new Set(impactIds), [impactIds]);
+  const readable = (fit.width / scene.w) * 188 >= 156;
   const editable = layoutEditable(layout);
 
   function exportSvg() {
@@ -160,13 +163,15 @@ export function GraphCanvas() {
                 strokeWidth={1.6}
                 markerEnd="url(#arrow)"
               />
-              <foreignObject x={edge.lx - 28} y={edge.ly - 12} width={56} height={24}>
-                <div className="flex h-6 items-center justify-center">
-                  <span className="rounded-md bg-white px-1.5 py-0.5 text-[11px] text-[#667085] shadow-sm">
-                    {edge.label}
-                  </span>
-                </div>
-              </foreignObject>
+              {readable ? (
+                <foreignObject x={edge.lx - 28} y={edge.ly - 12} width={56} height={24}>
+                  <div className="flex h-6 items-center justify-center">
+                    <span className="rounded-md bg-surface px-1.5 py-0.5 text-[11px] text-muted shadow-sm">
+                      {edge.label}
+                    </span>
+                  </div>
+                </foreignObject>
+              ) : null}
             </g>
           ))}
         </svg>
@@ -176,14 +181,19 @@ export function GraphCanvas() {
           const selected = object.objectId === selectedId;
           const marked = highlighted.has(object.objectId) || impacted.has(object.objectId);
           const dim = (highlighted.size > 0 || impacted.size > 0) && !selected && !marked;
+          const copy = nodeCopy(locale, object.objectId, {
+            title: object.title,
+            summary: object.properties.summary,
+            group: object.face.group,
+          });
           return (
             <button
               key={object.objectId}
               type="button"
               data-node-id={object.objectId}
               onClick={() => select(object.objectId)}
-              className={`absolute flex items-center gap-3 rounded-2xl border bg-white px-3 text-left shadow-[0_8px_24px_rgba(28,36,52,0.06)] ${
-                selected ? "border-primary ring-4 ring-primary/10" : "border-[#e7ebf3]"
+              className={`absolute flex items-center gap-3 rounded-2xl border bg-surface px-3 text-left shadow-[0_8px_24px_rgba(28,36,52,0.06)] ${
+                selected ? "border-primary ring-4 ring-primary/10" : "border-border"
               } ${dim ? "opacity-35" : ""}`}
               style={{
                 left: (box.x / scene.w) * fit.width,
@@ -194,8 +204,8 @@ export function GraphCanvas() {
             >
               <NodeGlyph icon={object.face.icon} group={object.face.group} selected={selected} />
               <span className="min-w-0">
-                <span className="block truncate text-sm font-semibold text-fg">{object.title}</span>
-                <span className="block truncate text-xs text-muted">{object.face.subtitle}</span>
+                <span className="block truncate text-sm font-semibold text-fg">{copy.title}</span>
+                <span className="block truncate text-xs text-muted">{copy.subtitle}</span>
               </span>
             </button>
           );
@@ -203,71 +213,64 @@ export function GraphCanvas() {
       </div>
 
       <div className="absolute top-3 left-3 z-10 flex items-center gap-2">
-        <label className="flex h-9 items-center gap-2 rounded-xl border border-border bg-white px-2.5 text-sm shadow-sm">
+        <label className="flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-2.5 text-sm shadow-sm">
           <Waypoints className="size-4 text-muted" aria-hidden />
           <select
-            aria-label="布局"
+            aria-label={t(locale, "layout")}
             value={layout}
             onChange={(event) => setLayout(event.target.value as LayoutId)}
             className="bg-transparent text-fg outline-none"
           >
             {LAYOUTS.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.label}
+                {layoutLabel(locale, item.id)}
               </option>
             ))}
           </select>
         </label>
-        <span className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-2.5 text-sm text-muted shadow-sm">
+        <span className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 text-sm text-muted shadow-sm">
           <Lock className="size-3.5" aria-hidden />
-          {editable ? "可编辑" : "只读"}
+          {editable ? t(locale, "editable") : t(locale, "readonly")}
         </span>
-        <button
-          type="button"
-          onClick={() => toggleWave4()}
-          className="inline-flex h-9 items-center rounded-xl border border-border bg-white px-2.5 text-sm text-fg shadow-sm"
-        >
-          推演
-        </button>
-        <button
-          type="button"
-          onClick={() => toggleWave5()}
-          className="inline-flex h-9 items-center rounded-xl border border-border bg-white px-2.5 text-sm text-fg shadow-sm"
-        >
-          演化
-        </button>
       </div>
 
       <button
         type="button"
         onClick={exportSvg}
-        className="absolute top-3 right-3 z-10 inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-white px-3 text-sm text-fg shadow-sm"
+        className="absolute top-3 right-3 z-10 inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-sm text-fg shadow-sm"
       >
         <Download className="size-4" aria-hidden />
-        导出
+        {t(locale, "export")}
       </button>
 
       {minimap ? <Minimap scene={scene} objects={objects} selectedId={selectedId} /> : null}
 
-      <div className="absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-border bg-white px-1.5 py-1 shadow-sm">
-        <button type="button" aria-label="缩小" className="inline-flex size-8 items-center justify-center rounded-lg text-muted" onClick={() => setZoom((value) => clamp(Number((value - 0.08).toFixed(2)), 0.55, 1.6))}>
+      <div className="absolute bottom-4 left-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 flex-nowrap items-center gap-1 rounded-2xl border border-border bg-surface px-1.5 py-1 shadow-sm">
+        <button type="button" aria-label={t(locale, "zoomOut")} className="inline-flex size-8 items-center justify-center rounded-lg text-muted" onClick={() => setZoom((value) => clamp(Number((value - 0.08).toFixed(2)), 0.55, 1.6))}>
           <Minus className="size-4" />
         </button>
         <span className="w-12 text-center text-sm text-fg">{Math.round(zoom * 100)}%</span>
-        <button type="button" aria-label="放大" className="inline-flex size-8 items-center justify-center rounded-lg text-muted" onClick={() => setZoom((value) => clamp(Number((value + 0.08).toFixed(2)), 0.55, 1.6))}>
+        <button type="button" aria-label={t(locale, "zoomIn")} className="inline-flex size-8 items-center justify-center rounded-lg text-muted" onClick={() => setZoom((value) => clamp(Number((value + 0.08).toFixed(2)), 0.55, 1.6))}>
           <Plus className="size-4" />
         </button>
-        <button type="button" aria-label="适配" className="inline-flex size-8 items-center justify-center rounded-lg text-muted" onClick={() => setZoom(1)}>
+        <button type="button" aria-label={t(locale, "fit")} className="inline-flex size-8 items-center justify-center rounded-lg text-muted" onClick={() => setZoom(1)}>
           <Scan className="size-4" />
         </button>
         <button
           type="button"
-          aria-label="缩略图"
+          aria-label={t(locale, "minimap")}
           aria-pressed={minimap}
           className={`inline-flex size-8 items-center justify-center rounded-lg ${minimap ? "bg-primary text-white" : "text-muted"}`}
           onClick={() => setMinimap((value) => !value)}
         >
           <MapIcon />
+        </button>
+        <span className="mx-1 hidden h-4 w-px bg-border sm:block" />
+        <button type="button" onClick={() => toggleWave4()} className="hidden h-8 shrink-0 rounded-lg px-2 text-sm text-fg sm:inline-flex sm:items-center">
+          {t(locale, "simulate")}
+        </button>
+        <button type="button" onClick={() => toggleWave5()} className="hidden h-8 shrink-0 rounded-lg px-2 text-sm text-fg sm:inline-flex sm:items-center">
+          {t(locale, "evolve")}
         </button>
       </div>
     </div>
@@ -294,9 +297,9 @@ function Minimap({
   selectedId: string | null;
 }) {
   return (
-    <div className="absolute bottom-16 left-4 z-10 h-24 w-36 overflow-hidden rounded-xl border border-border bg-white shadow-sm">
+    <div className="absolute bottom-16 left-4 z-10 h-24 w-36 overflow-hidden rounded-xl border border-border bg-surface shadow-sm">
       <svg viewBox={`0 0 ${scene.w} ${scene.h}`} className="h-full w-full">
-        <rect width={scene.w} height={scene.h} fill="#f7f8fc" />
+        <rect width={scene.w} height={scene.h} fill="var(--color-canvas)" />
         {objects.map((object) => {
           const box = scene.boxes.get(object.objectId);
           if (!box) return null;
