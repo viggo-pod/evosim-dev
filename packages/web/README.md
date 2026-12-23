@@ -1,6 +1,6 @@
 # Browser workbench (Wave 1–3 slice)
 
-The visible app is the order-fulfillment canvas. Wave 4 adds deterministic impact propagation, read-only gap suggestions, workflow resume, and a rule-layer judge. Open it from the canvas button labeled 推演.
+The visible app is the order-fulfillment canvas. 推演 opens Wave 4. 演化 opens Wave 5: industry roles, the quality gate, external retrieval, queued export, memory transfer, and styled image drafts.
 
 Wave 0, the rest of Wave 2 (Cytoscape, FTS5, LanceDB, JSON Canvas), and Waves 4–5 are not in this tree.
 

@@ -34,6 +34,7 @@ export function GraphCanvas() {
   const highlightedIds = useEvosim((state) => state.highlightedIds);
   const impactIds = useEvosim((state) => state.impactIds);
   const toggleWave4 = useEvosim((state) => state.toggleWave4);
+  const toggleWave5 = useEvosim((state) => state.toggleWave5);
   const select = useEvosim((state) => state.select);
   const setLayout = useEvosim((state) => state.setLayout);
   const frameRef = useRef<HTMLDivElement | null>(null);
@@ -227,6 +228,13 @@ export function GraphCanvas() {
           className="inline-flex h-9 items-center rounded-xl border border-border bg-white px-2.5 text-sm text-fg shadow-sm"
         >
           推演
+        </button>
+        <button
+          type="button"
+          onClick={() => toggleWave5()}
+          className="inline-flex h-9 items-center rounded-xl border border-border bg-white px-2.5 text-sm text-fg shadow-sm"
+        >
+          演化
         </button>
       </div>
 

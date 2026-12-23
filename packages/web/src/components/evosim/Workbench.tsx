@@ -4,12 +4,14 @@ import { CommandPalette } from "@/components/evosim/chrome/CommandPalette";
 import { Inspector } from "@/components/evosim/chrome/Inspector";
 import { SideSearch } from "@/components/evosim/chrome/SideSearch";
 import { Wave4Panel } from "@/components/evosim/chrome/Wave4Panel";
+import { Wave5Panel } from "@/components/evosim/chrome/Wave5Panel";
 import { TopBar } from "@/components/evosim/chrome/TopBar";
 import { useEvosim } from "@/lib/evosim/store";
 
 export function Workbench() {
   const selectedId = useEvosim((state) => state.selectedId);
   const wave4Open = useEvosim((state) => state.wave4Open);
+  const wave5Open = useEvosim((state) => state.wave5Open);
   const [closedFor, setClosedFor] = useState<string | null>(null);
   const open = Boolean(selectedId) && closedFor !== selectedId;
 
@@ -21,6 +23,7 @@ export function Workbench() {
         <GraphCanvas />
         <Inspector open={open} onClose={() => setClosedFor(selectedId)} />
         {wave4Open ? <Wave4Panel /> : null}
+        {wave5Open ? <Wave5Panel /> : null}
       </div>
       <CommandPalette />
     </main>

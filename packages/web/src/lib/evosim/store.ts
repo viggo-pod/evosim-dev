@@ -83,6 +83,7 @@ type State = {
   conflictName: string | null;
   wave3: AcceptanceRow[];
   wave4Open: boolean;
+  wave5Open: boolean;
   impactIds: string[];
   select: (id: string | null) => void;
   setLayout: (layout: LayoutId) => void;
@@ -121,6 +122,7 @@ type State = {
   probeMcp: (bind: string, tls: boolean) => void;
   runWave3: () => void;
   toggleWave4: (open?: boolean) => void;
+  toggleWave5: (open?: boolean) => void;
   setImpactIds: (ids: string[]) => void;
 };
 
@@ -169,6 +171,7 @@ export const useEvosim = create<State>((set, get) => ({
   conflictName: null,
   wave3: [],
   wave4Open: false,
+  wave5Open: false,
   impactIds: [],
   select: (id) => set({ selectedId: id }),
   setLayout: (layout) =>
@@ -593,7 +596,16 @@ export const useEvosim = create<State>((set, get) => ({
     const passed = rows.filter((row) => row.pass).length;
     set({ wave3: rows, notice: `Wave 3 验收 ${passed}/${rows.length}。` });
   },
-  toggleWave4: (open) => set((state) => ({ wave4Open: open ?? !state.wave4Open })),
+  toggleWave4: (open) =>
+    set((state) => {
+      const wave4Open = open ?? !state.wave4Open;
+      return { wave4Open, wave5Open: wave4Open ? false : state.wave5Open };
+    }),
+  toggleWave5: (open) =>
+    set((state) => {
+      const wave5Open = open ?? !state.wave5Open;
+      return { wave5Open, wave4Open: wave5Open ? false : state.wave4Open };
+    }),
   setImpactIds: (ids) => set({ impactIds: ids }),
 }));
 
