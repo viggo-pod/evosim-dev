@@ -11,6 +11,8 @@ import {
   runAcceptance,
   validateObject,
 } from "@/lib/evosim/engine";
+import { fromCanvas } from "@/lib/evosim/engine/canvasExchange";
+import { searchHybrid, type Doc } from "@/lib/evosim/engine/hybrid";
 import { readLocale, readTheme, type Locale, type ThemeMode } from "@/lib/evosim/i18n";
 import { readTabSession, reorderTabs } from "@/lib/evosim/tabs";
 import {
@@ -18,7 +20,6 @@ import {
   pushCheckpoint,
   rollbackPointer,
   runWave3Acceptance,
-  searchScoped,
   takeSnapshot,
   tryWrite,
   visibleObjects,
@@ -110,6 +111,7 @@ type State = {
   runChecks: () => void;
   checkOwl: () => void;
   checkCycle: () => void;
+  importCanvas: (text: string) => void;
   openTab: () => void;
   closeTab: (id: string) => void;
   pinTab: (id: string) => void;
@@ -139,12 +141,37 @@ type State = {
 const GUARD_PATH = "notes/design.md";
 const GUARD_TEXT = "结算规则：对局结束后入账。";
 
-function viewFor(objects: OntologyObject[], tags: Record<string, string[]>, query: string, role: Role) {
-  const hits = searchScoped(objects, tags, query, role);
+function toSearchDoc(object: OntologyObject, tags: string[]): Doc {
+  const revision = Number(object.sources[0]?.sourceRevision);
   return {
-    hits,
-    highlightedIds: query.trim() ? hits.map((hit) => hit.objectId) : [],
+    id: object.objectId,
+    title: object.title,
+    text: object.properties.summary,
+    type: object.objectType,
+    tags,
+    status: object.properties.status,
+    domain: object.face?.group ?? "order",
+    access: "internal",
+    path: object.sources[0]?.path ?? `${object.objectId}.md`,
+    revision: Number.isFinite(revision) && revision > 0 ? revision : 1,
   };
+}
+
+function viewFor(objects: OntologyObject[], tags: Record<string, string[]>, query: string, role: Role) {
+  const visible = visibleObjects(objects, role);
+  if (!query.trim()) return { hits: [], highlightedIds: [] };
+  const found = searchHybrid(
+    visible.map((object) => toSearchDoc(object, tags[object.objectId] ?? [])),
+    query,
+    { vector: false, scope: { maxAccess: "internal" } },
+  );
+  const hits = found.hits.map((hit) => ({
+    objectId: hit.id,
+    title: hit.title,
+    score: hit.score,
+    reason: hit.citation.locator,
+  }));
+  return { hits, highlightedIds: hits.map((hit) => hit.objectId) };
 }
 
 export const useEvosim = create<State>((set, get) => ({
@@ -399,6 +426,25 @@ export const useEvosim = create<State>((set, get) => ({
       notice: !back.ok
         ? `环已拒绝：${back.cycle?.join(" → ") || back.error}`
         : "环检测没有拦住导入。",
+    });
+  },
+  importCanvas: (text) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      set({ notice: "文档不合法" });
+      return;
+    }
+    const result = fromCanvas(parsed, new TextEncoder().encode(text).length);
+    if (!result.ok) {
+      set({ notice: result.error });
+      return;
+    }
+    const known = new Set(get().objects.map((object) => object.objectId));
+    const matched = result.ids.filter((id) => known.has(id));
+    set({
+      notice: `Canvas 校验通过，${matched.length}/${result.ids.length} 个节点能对上当前图。`,
     });
   },
   openTab: () =>

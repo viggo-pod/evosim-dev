@@ -1,9 +1,10 @@
 import { Code2, X } from "lucide-react";
+import { useState } from "react";
 import { FaceIcon, GROUP_ICON } from "@/components/evosim/face";
-import { groupLabel, nodeCopy, t } from "@/lib/evosim/i18n";
+import { groupLabel, nodeCopy, t, type Locale } from "@/lib/evosim/i18n";
 import { visibleObjects } from "@/lib/evosim/engine/wave3";
 import { useEvosim } from "@/lib/evosim/store";
-import type { NodeGroup } from "@/lib/evosim/types";
+import type { NodeGroup, OntologyObject } from "@/lib/evosim/types";
 
 const GROUPS: NodeGroup[] = ["design", "code", "document"];
 
@@ -15,7 +16,16 @@ export function SideSearch() {
   const locale = useEvosim((state) => state.locale);
   const query = useEvosim((state) => state.query);
   const setQuery = useEvosim((state) => state.setQuery);
+  const hits = useEvosim((state) => state.hits);
+  const [perspective, setPerspective] = useState<"list" | "grid">("list");
   const visible = visibleObjects(objects, role).filter((object) => object.face);
+  const order = new Map(hits.map((hit, index) => [hit.objectId, index]));
+  const cited = new Map(hits.map((hit) => [hit.objectId, hit.reason]));
+  const listed = query.trim()
+    ? visible
+        .filter((object) => order.has(object.objectId))
+        .sort((left, right) => (order.get(left.objectId) ?? 0) - (order.get(right.objectId) ?? 0))
+    : visible;
   const relations = visible.reduce((count, object) => count + object.relations.length, 0);
 
   return (
@@ -45,49 +55,60 @@ export function SideSearch() {
           ) : null}
         </div>
       </div>
+      <div className="flex gap-1 px-4 pb-2">
+        {(["list", "grid"] as const).map((item) => (
+          <button
+            key={item}
+            type="button"
+            onClick={() => setPerspective(item)}
+            className={`h-7 rounded-lg px-2 text-xs ${perspective === item ? "bg-selected text-primary" : "text-muted hover:bg-soft"}`}
+          >
+            {t(locale, item)}
+          </button>
+        ))}
+      </div>
+      {query.trim() ? <p className="px-4 pb-2 text-xs text-muted">{t(locale, "lexical")}</p> : null}
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {GROUPS.map((group) => {
-          const items = visible.filter((object) => object.face?.group === group);
-          const Icon = GROUP_ICON[group];
-          return (
-            <section key={group} className="mb-2">
-              <div className="flex items-center gap-2 px-2 py-1.5 text-sm text-muted">
-                <Icon className="size-4" aria-hidden />
-                <span>{groupLabel(locale, group)}</span>
-                <span className="ml-auto rounded-md bg-soft px-1.5 text-xs">{items.length}</span>
-              </div>
-              <ul>
-                {items.map((object) => {
-                  const selected = object.objectId === selectedId;
-                  const copy = nodeCopy(locale, object.objectId, {
-                    title: object.title,
-                    summary: object.properties.summary,
-                    group: object.face?.group,
-                  });
-                  return (
+        {query.trim() && listed.length === 0 ? (
+          <p className="px-2 text-sm text-muted">{t(locale, "noHits")}</p>
+        ) : null}
+        {perspective === "grid" ? (
+          <ul className="grid grid-cols-2 gap-2 px-1">
+            {listed.map((object) => (
+              <li key={object.objectId}>
+                <NodeButton object={object} selected={object.objectId === selectedId} locale={locale} citation={cited.get(object.objectId)} onSelect={select} grid />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          GROUPS.map((group) => {
+            const items = listed.filter((object) => object.face?.group === group);
+            if (items.length === 0) return null;
+            const Icon = GROUP_ICON[group];
+            return (
+              <section key={group} className="mb-2">
+                <div className="flex items-center gap-2 px-2 py-1.5 text-sm text-muted">
+                  <Icon className="size-4" aria-hidden />
+                  <span>{groupLabel(locale, group)}</span>
+                  <span className="ml-auto rounded-md bg-soft px-1.5 text-xs">{items.length}</span>
+                </div>
+                <ul>
+                  {items.map((object) => (
                     <li key={object.objectId}>
-                      <button
-                        type="button"
-                        onClick={() => select(object.objectId)}
-                        className={`flex h-9 w-full items-center gap-2 rounded-lg px-2 text-left text-sm ${
-                          selected ? "bg-selected font-medium text-primary" : "text-fg hover:bg-soft"
-                        }`}
-                      >
-                        {object.face ? (
-                          <FaceIcon
-                            icon={object.face.icon}
-                            className={`size-4 ${selected ? "text-primary" : "text-muted"}`}
-                          />
-                        ) : null}
-                        <span className="truncate">{copy.title}</span>
-                      </button>
+                      <NodeButton
+                        object={object}
+                        selected={object.objectId === selectedId}
+                        locale={locale}
+                        citation={cited.get(object.objectId)}
+                        onSelect={select}
+                      />
                     </li>
-                  );
-                })}
-              </ul>
-            </section>
-          );
-        })}
+                  ))}
+                </ul>
+              </section>
+            );
+          })
+        )}
       </div>
       <footer className="border-t border-border px-4 py-3 text-xs text-muted">
         <div>
@@ -104,5 +125,44 @@ export function SideSearch() {
         </a>
       </footer>
     </aside>
+  );
+}
+
+function NodeButton({
+  object,
+  selected,
+  locale,
+  citation,
+  onSelect,
+  grid = false,
+}: {
+  object: OntologyObject;
+  selected: boolean;
+  locale: Locale;
+  citation?: string;
+  onSelect: (id: string) => void;
+  grid?: boolean;
+}) {
+  const copy = nodeCopy(locale, object.objectId, {
+    title: object.title,
+    summary: object.properties.summary,
+    group: object.face?.group,
+  });
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(object.objectId)}
+      className={`flex w-full items-center gap-2 rounded-lg text-left text-sm ${
+        grid ? "h-16 flex-col items-start justify-center border border-border px-2" : "min-h-9 px-2 py-1"
+      } ${selected ? "bg-selected font-medium text-primary" : "text-fg hover:bg-soft"}`}
+    >
+      <span className="flex min-w-0 items-center gap-2">
+        {object.face ? (
+          <FaceIcon icon={object.face.icon} className={`size-4 ${selected ? "text-primary" : "text-muted"}`} />
+        ) : null}
+        <span className="truncate">{copy.title}</span>
+      </span>
+      {citation ? <span className="w-full truncate text-xs text-muted">{citation}</span> : null}
+    </button>
   );
 }

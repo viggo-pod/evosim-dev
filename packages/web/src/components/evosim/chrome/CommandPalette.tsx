@@ -20,6 +20,7 @@ function PalettePanel() {
   const toggleWave4 = useEvosim((state) => state.toggleWave4);
   const toggleWave5 = useEvosim((state) => state.toggleWave5);
   const locale = useEvosim((state) => state.locale);
+  const importCanvas = useEvosim((state) => state.importCanvas);
   const [filter, setFilter] = useState("");
 
   useEffect(() => {
@@ -97,6 +98,23 @@ function PalettePanel() {
           >
             Canvas
           </button>
+          <label className="flex h-9 flex-1 cursor-pointer items-center justify-center rounded-lg border border-border text-sm">
+            {t(locale, "importCanvas")}
+            <input
+              type="file"
+              accept=".canvas,application/json"
+              className="sr-only"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                void file.text().then((text) => {
+                  importCanvas(text);
+                  togglePalette(false);
+                });
+              }}
+            />
+          </label>
         </div>
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto">
           {nodes.length > 0 ? (

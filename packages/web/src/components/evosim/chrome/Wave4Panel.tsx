@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { invoke, suggest } from "@/lib/evosim/engine/actions";
 import {
   findGaps,
   judgeT1,
@@ -31,10 +32,29 @@ export function Wave4Panel() {
   const [note, setNote] = useState("");
   const [run, setRun] = useState<WorkflowRun>(() => startRun(ORDER_WORKFLOW));
   const [rows, setRows] = useState<AcceptanceRow[]>([]);
+  const [ignored, setIgnored] = useState<string[]>([]);
+  const [handled, setHandled] = useState<string[]>([]);
   const origin = objects.find((object) => object.objectId === selectedId) ?? null;
   const report = origin ? propagate(objects, origin.objectId) : null;
   const gaps = findGaps(objects);
   const judge = origin ? judgeT1(origin, objects) : null;
+  const suggestions = useMemo(
+    () =>
+      suggest(
+        {
+          nodes: objects.map((object) => ({
+            id: object.objectId,
+            title: object.title,
+            score: object.properties.completion,
+          })),
+          edges: objects.flatMap((object) =>
+            object.relations.map((relation) => ({ from: object.objectId, to: relation.targetId })),
+          ),
+        },
+        ignored,
+      ),
+    [ignored, objects],
+  );
 
   const titleOf = (id: string) => {
     const found = objects.find((object) => object.objectId === id);
@@ -80,6 +100,54 @@ export function Wave4Panel() {
             </li>
           ))}
         </ul>
+      ) : null}
+
+      <h3 className="mt-4 text-xs font-medium text-muted">{t(locale, "suggestions")}</h3>
+      {suggestions.length === 0 ? <p className="text-sm text-muted">{t(locale, "noGaps")}</p> : null}
+      <ul className="mt-1 flex flex-col gap-2">
+        {suggestions.map((item) => (
+          <li key={item.id} className="flex flex-wrap items-center gap-2 text-sm">
+            <button type="button" className="text-left" onClick={() => select(item.nodeId)}>
+              {item.reason}
+            </button>
+            <button
+              type="button"
+              className="h-8 rounded-lg border border-border px-2"
+              onClick={() => {
+                const result = invoke(
+                  "create-module",
+                  {
+                    title: item.reason,
+                    assignedTo: "workbench",
+                    priority: "normal",
+                    dueDate: "2026-12-31",
+                  },
+                  { actions: [], runs: [] },
+                );
+                if (!result.ok) {
+                  setNote(result.error);
+                  return;
+                }
+                setHandled((current) => [...current, result.action.id]);
+                setNote(locale === "en" ? "Recorded an action. The graph was not changed." : "已记成动作，没有改图。");
+              }}
+            >
+              {t(locale, "handle")}
+            </button>
+            <button
+              type="button"
+              className="h-8 rounded-lg border border-border px-2"
+              onClick={() => setIgnored((current) => [...current, item.id])}
+            >
+              {t(locale, "ignore")}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {handled.length > 0 ? (
+        <p className="mt-1 text-xs text-muted">
+          {handled.length} {locale === "en" ? "actions" : "个动作"}
+        </p>
       ) : null}
 
       <h3 className="mt-4 text-xs font-medium text-muted">{t(locale, "gaps")}</h3>

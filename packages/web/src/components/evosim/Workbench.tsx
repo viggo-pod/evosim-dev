@@ -14,6 +14,7 @@ export function Workbench() {
   const selectedId = useEvosim((state) => state.selectedId);
   const wave4Open = useEvosim((state) => state.wave4Open);
   const wave5Open = useEvosim((state) => state.wave5Open);
+  const notice = useEvosim((state) => state.notice);
   const [closedFor, setClosedFor] = useState<string | null>(null);
   const open = Boolean(selectedId) && closedFor !== selectedId;
 
@@ -22,6 +23,7 @@ export function Workbench() {
       <Appearance />
       <TopBar />
       <TabStrip />
+      {notice ? <p className="shrink-0 border-b border-border bg-surface px-4 py-1.5 text-xs text-muted">{notice}</p> : null}
       <div className="relative flex min-h-0 flex-1">
         <SideSearch />
         <GraphCanvas />
