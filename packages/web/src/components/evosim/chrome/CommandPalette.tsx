@@ -1,0 +1,88 @@
+import { useEffect, useState } from "react";
+import { useEvosim } from "@/lib/evosim/store";
+import { COMMANDS } from "@/lib/evosim/types";
+
+const GROUPS = [
+  { id: "layout", label: "布局" },
+  { id: "search", label: "检索" },
+  { id: "goto", label: "转到" },
+  { id: "export", label: "导出" },
+  { id: "help", label: "帮助" },
+] as const;
+
+function PalettePanel() {
+  const togglePalette = useEvosim((state) => state.togglePalette);
+  const runCommand = useEvosim((state) => state.runCommand);
+  const [filter, setFilter] = useState("");
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      useEvosim.getState().togglePalette(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const needle = filter.trim().toLowerCase();
+  const matched = COMMANDS.filter((command) => command.label.toLowerCase().includes(needle));
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center bg-bg/80 p-4 font-sans"
+      onMouseDown={() => togglePalette(false)}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="command-palette-title"
+        onMouseDown={(event) => event.stopPropagation()}
+        className="mt-16 flex max-h-full w-full min-w-0 max-w-lg flex-col gap-3 rounded-lg border border-border bg-surface p-3"
+      >
+        <h2 id="command-palette-title" className="text-fg">
+          命令
+        </h2>
+        <input
+          autoFocus
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+          placeholder="筛选命令"
+          aria-label="筛选命令"
+          className="h-11 w-full min-w-0 rounded-lg border border-border bg-bg px-3 text-fg placeholder:text-muted"
+        />
+        <div className="flex min-h-0 flex-col gap-3 overflow-y-auto">
+          {matched.length === 0 ? <p className="text-muted">没有命中</p> : null}
+          {GROUPS.map((group) => {
+            const commands = matched.filter((command) => command.group === group.id);
+            if (commands.length === 0) return null;
+            return (
+              <section key={group.id} className="flex flex-col gap-1">
+                <h3 className="text-muted">{group.label}</h3>
+                <ul className="flex flex-col gap-1">
+                  {commands.map((command) => (
+                    <li key={command.id}>
+                      <button
+                        type="button"
+                        onClick={() => runCommand(command.id)}
+                        className="min-h-11 w-full whitespace-normal rounded-lg border border-border bg-bg px-3 text-left text-fg"
+                      >
+                        {command.label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function CommandPalette() {
+  const paletteOpen = useEvosim((state) => state.paletteOpen);
+  if (!paletteOpen) return null;
+  return <PalettePanel />;
+}

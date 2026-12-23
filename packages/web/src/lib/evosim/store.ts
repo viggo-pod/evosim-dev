@@ -1,0 +1,617 @@
+import { create } from "zustand";
+import {
+  acceptTags,
+  associateRag,
+  exportOwl,
+  identityFromText,
+  importOwl,
+  markStale,
+  rebindPath,
+  recompute,
+  runAcceptance,
+  validateObject,
+} from "@/lib/evosim/engine";
+import {
+  bindMcp,
+  pushCheckpoint,
+  rollbackPointer,
+  runWave3Acceptance,
+  searchScoped,
+  takeSnapshot,
+  tryWrite,
+  visibleObjects,
+  type Checkpoint,
+} from "@/lib/evosim/engine/wave3";
+import { GDD_PATH, GDD_TEXT, SEED_OBJECTS, SEED_TAGS, TAG_LIBRARY, WORKSPACE_ID } from "@/lib/evosim/seed";
+import type {
+  AcceptanceRow,
+  CommandId,
+  Diagnostic,
+  LayoutId,
+  OntologyObject,
+  OpAuth,
+  RelationKind,
+  Role,
+  SearchHit,
+  WorkspaceTab,
+} from "@/lib/evosim/types";
+import { LAYOUTS, OP_AUTH_LABEL, ROLE_LABEL } from "@/lib/evosim/types";
+
+function withGddSource(objects: OntologyObject[]): OntologyObject[] {
+  const id = identityFromText(GDD_PATH, GDD_TEXT);
+  if (!id.ok) return objects;
+  return objects.map((object) =>
+    object.objectId === "doc-gdd"
+      ? {
+          ...object,
+          sources: [
+            {
+              path: id.identity.path,
+              kind: id.identity.kind,
+              sampledHash: id.identity.sampledHash,
+              integrityHash: id.identity.integrityHash,
+              sourceRevision: id.identity.integrityHash,
+              chunkAnchor: "h1",
+              stale: false,
+            },
+          ],
+        }
+      : object,
+  );
+}
+
+function diagnose(objects: OntologyObject[]): Diagnostic[] {
+  return objects.flatMap((object) => validateObject(object, objects));
+}
+
+const initialObjects = recompute(withGddSource(SEED_OBJECTS));
+
+const initialTabs: WorkspaceTab[] = [
+  { id: "tab-combat", title: "战斗系统", pinned: true, layout: "hierarchy", query: "" },
+  { id: "tab-search", title: "检索", pinned: false, layout: "free", query: "结算" },
+];
+
+type State = {
+  objects: OntologyObject[];
+  tags: Record<string, string[]>;
+  selectedId: string | null;
+  layout: LayoutId;
+  query: string;
+  hits: SearchHit[];
+  highlightedIds: string[];
+  paletteOpen: boolean;
+  searchFocusNonce: number;
+  tabs: WorkspaceTab[];
+  activeTabId: string;
+  diagnostics: Diagnostic[];
+  notice: string | null;
+  ragStatus: string | null;
+  owlText: string;
+  acceptance: AcceptanceRow[];
+  filePath: string;
+  fileText: string;
+  role: Role;
+  opAuth: OpAuth;
+  auditOk: boolean;
+  confirmed: boolean;
+  guardPath: string;
+  guardText: string;
+  guardRevision: number;
+  draftText: string;
+  draftDirty: boolean;
+  agentBase: number;
+  checkpoints: Checkpoint[];
+  checkpointPointer: number;
+  blockers: string[];
+  conflictName: string | null;
+  wave3: AcceptanceRow[];
+  select: (id: string | null) => void;
+  setLayout: (layout: LayoutId) => void;
+  setQuery: (query: string) => void;
+  togglePalette: (open?: boolean) => void;
+  runCommand: (id: CommandId) => void;
+  moveNode: (id: string, x: number, y: number) => void;
+  trySetTitle: (id: string, title: string) => void;
+  trySetStatus: (id: string, status: OntologyObject["properties"]["status"]) => void;
+  tryAddRelation: (fromId: string, kind: RelationKind, targetId: string) => void;
+  setObjectTags: (id: string, tags: string[]) => void;
+  writeFile: (text: string) => void;
+  acceptFileRevision: () => void;
+  renameLinkedFile: () => void;
+  touchLinkedFile: () => void;
+  associateExternal: (text: string) => void;
+  runChecks: () => void;
+  checkOwl: () => void;
+  checkCycle: () => void;
+  openTab: () => void;
+  closeTab: (id: string) => void;
+  pinTab: (id: string) => void;
+  activateTab: (id: string) => void;
+  setRole: (role: Role) => void;
+  setOpAuth: (opAuth: OpAuth) => void;
+  setAuditOk: (auditOk: boolean) => void;
+  setConfirmed: (confirmed: boolean) => void;
+  setDraftText: (text: string) => void;
+  commitDraft: () => void;
+  rememberAgentBase: () => void;
+  agentRace: (who: "a" | "b") => void;
+  probePath: (path: string) => void;
+  toggleBlocker: (id: string) => void;
+  snapshot: () => void;
+  rollback: (steps: number) => void;
+  probeMcp: (bind: string, tls: boolean) => void;
+  runWave3: () => void;
+};
+
+const GUARD_PATH = "notes/design.md";
+const GUARD_TEXT = "结算规则：对局结束后入账。";
+
+function viewFor(objects: OntologyObject[], tags: Record<string, string[]>, query: string, role: Role) {
+  const hits = searchScoped(objects, tags, query, role);
+  return {
+    hits,
+    highlightedIds: query.trim() ? hits.map((hit) => hit.objectId) : [],
+  };
+}
+
+export const useEvosim = create<State>((set, get) => ({
+  objects: initialObjects,
+  tags: { ...SEED_TAGS },
+  selectedId: "sys-combat",
+  layout: "hierarchy",
+  query: "",
+  ...viewFor(initialObjects, SEED_TAGS, "", "developer"),
+  paletteOpen: false,
+  searchFocusNonce: 0,
+  tabs: initialTabs,
+  activeTabId: "tab-combat",
+  diagnostics: diagnose(initialObjects),
+  notice: null,
+  ragStatus: null,
+  owlText: "",
+  acceptance: [],
+  filePath: GDD_PATH,
+  fileText: GDD_TEXT,
+  role: "developer",
+  opAuth: "auto_accept_edit",
+  auditOk: true,
+  confirmed: false,
+  guardPath: GUARD_PATH,
+  guardText: GUARD_TEXT,
+  guardRevision: 1,
+  draftText: GUARD_TEXT,
+  draftDirty: false,
+  agentBase: 1,
+  checkpoints: [{ id: 1, label: "基线", text: GUARD_TEXT, revision: 1 }],
+  checkpointPointer: 0,
+  blockers: [],
+  conflictName: null,
+  wave3: [],
+  select: (id) => set({ selectedId: id }),
+  setLayout: (layout) =>
+    set((state) => ({
+      layout,
+      notice: LAYOUTS.find((item) => item.id === layout)?.editable
+        ? "Free Workflow Canvas：可以拖动节点。"
+        : "该布局只读。只有 Free Workflow Canvas 可以改位置。",
+      tabs: state.tabs.map((tab) => (tab.id === state.activeTabId ? { ...tab, layout } : tab)),
+    })),
+  setQuery: (query) =>
+    set((state) => ({
+      query,
+      ...viewFor(state.objects, state.tags, query, state.role),
+      tabs: state.tabs.map((tab) => (tab.id === state.activeTabId ? { ...tab, query } : tab)),
+    })),
+  togglePalette: (open) => set((state) => ({ paletteOpen: open ?? !state.paletteOpen })),
+  runCommand: (id) => {
+    const layout = id.startsWith("layout-")
+      ? (id.replace("layout-", "") as LayoutId)
+      : null;
+    if (layout && LAYOUTS.some((item) => item.id === layout)) {
+      get().setLayout(layout);
+      set({ paletteOpen: false });
+      return;
+    }
+    if (id === "search-focus") {
+      set((state) => ({ paletteOpen: false, searchFocusNonce: state.searchFocusNonce + 1 }));
+      return;
+    }
+    if (id === "goto-combat") {
+      set({ selectedId: "sys-combat", paletteOpen: false });
+      return;
+    }
+    if (id === "goto-pay") {
+      set({ selectedId: "mod-pay", paletteOpen: false });
+      return;
+    }
+    if (id === "export-owl") {
+      get().checkOwl();
+      set({ paletteOpen: false });
+      return;
+    }
+    set({
+      paletteOpen: false,
+      notice: "除 Free Workflow Canvas 外，布局只读。验收按钮在右侧检查器。",
+    });
+  },
+  moveNode: (id, x, y) => {
+    if (get().layout !== "free") {
+      set({ notice: "该布局只读，仅 Free Workflow Canvas 可改拓扑。" });
+      return;
+    }
+    set((state) => ({
+      objects: state.objects.map((object) => (object.objectId === id ? { ...object, x, y } : object)),
+    }));
+  },
+  trySetTitle: (id, title) => {
+    const next = recompute(
+      get().objects.map((object) => (object.objectId === id ? { ...object, title } : object)),
+    );
+    const diagnostics = diagnose(next);
+    const blocked = diagnostics.some((item) => item.objectId === id && item.field === "title");
+    if (blocked) {
+      set({ diagnostics, notice: "标题未写入：校验未通过。" });
+      return;
+    }
+    set({ objects: next, diagnostics, notice: null, ...viewFor(next, get().tags, get().query, get().role) });
+  },
+  trySetStatus: (id, status) => {
+    const next = recompute(
+      get().objects.map((object) =>
+        object.objectId === id ? { ...object, properties: { ...object.properties, status } } : object,
+      ),
+    );
+    set({
+      objects: next,
+      diagnostics: diagnose(next),
+      ...viewFor(next, get().tags, get().query, get().role),
+      notice: "状态已更新，父系统完成度已重算。",
+    });
+  },
+  tryAddRelation: (fromId, kind, targetId) => {
+    const next = get().objects.map((object) =>
+      object.objectId === fromId
+        ? {
+            ...object,
+            relations: [
+              ...object.relations,
+              { id: `tmp-${kind}-${targetId}`, kind, targetId },
+            ],
+          }
+        : object,
+    );
+    const recomputed = recompute(next);
+    const diagnostics = diagnose(recomputed);
+    const blocked = diagnostics.some((item) => item.objectId === fromId && item.field.startsWith("relations"));
+    if (blocked) {
+      set({ diagnostics, notice: "关系被拒绝，已保持原图。" });
+      return;
+    }
+    set({
+      objects: recomputed,
+      diagnostics,
+      notice: "关系已写入。",
+      ...viewFor(recomputed, get().tags, get().query, get().role),
+    });
+  },
+  setObjectTags: (id, tags) => {
+    const result = acceptTags(TAG_LIBRARY, WORKSPACE_ID, tags);
+    set((state) => {
+      const nextTags = { ...state.tags, [id]: result.accepted };
+      return {
+        tags: nextTags,
+        ...viewFor(state.objects, nextTags, state.query, state.role),
+        notice:
+          result.rejected.length > 0
+            ? `受控词表拒绝：${result.rejected.join("、")}`
+            : "标签已写入工作区，不改文件哈希。",
+      };
+    });
+  },
+  writeFile: (text) => {
+    const path = get().filePath;
+    const identity = identityFromText(path, text);
+    if (!identity.ok) {
+      set({ notice: "空文件不能建立内容身份。" });
+      return;
+    }
+    const objects = markStale(get().objects, path, identity.identity.integrityHash);
+    const stale = objects.some((object) =>
+      object.sources.some((source) => source.path === path && source.stale),
+    );
+    set({
+      fileText: text,
+      objects,
+      notice: stale ? "文件内容已变，引用标记为过期。" : "文件已保存，内容哈希未变。",
+    });
+  },
+  acceptFileRevision: () => {
+    const path = get().filePath;
+    const identity = identityFromText(path, get().fileText);
+    if (!identity.ok) return;
+    const objects = get().objects.map((object) => ({
+      ...object,
+      sources: object.sources.map((source) =>
+        source.path === path
+          ? {
+              ...source,
+              kind: identity.identity.kind,
+              sampledHash: identity.identity.sampledHash,
+              integrityHash: identity.identity.integrityHash,
+              sourceRevision: identity.identity.integrityHash,
+              stale: false,
+            }
+          : source,
+      ),
+    }));
+    set({ objects, notice: "已接受新修订，引用与当前哈希对齐。" });
+  },
+  renameLinkedFile: () => {
+    const from = get().filePath;
+    const to = from.endsWith("-v2.md") ? from : "gdd/combat-v2.md";
+    if (from === to) {
+      set({ notice: "文件已经在新路径上。" });
+      return;
+    }
+    const next = rebindPath(get().objects, from, to);
+    set({
+      objects: next,
+      filePath: to,
+      notice: "文件已改名。内容身份未变，引用已重绑。",
+      diagnostics: diagnose(next),
+    });
+  },
+  touchLinkedFile: () => {
+    const text = get().fileText;
+    const next = text.includes("修订一句") ? text : `${text}\n修订一句。\n`;
+    get().writeFile(next);
+  },
+  associateExternal: (text) => {
+    const result = associateRag(visibleObjects(get().objects, get().role), get().tags, text);
+    set({
+      highlightedIds: result.status === "linked" ? result.objectIds : [],
+      ragStatus:
+        result.status === "linked"
+          ? `已关联 ${result.objectIds.length} 个本体对象`
+          : "未找到图谱关联",
+      selectedId: result.objectIds[0] ?? get().selectedId,
+    });
+  },
+  runChecks: () => set({ acceptance: runAcceptance(), notice: "验收已跑完，看右侧清单。" }),
+  checkOwl: () => {
+    const xml = exportOwl(get().objects);
+    const back = importOwl(xml);
+    if (!back.ok) {
+      set({ owlText: xml, notice: `OWL 导入失败：${back.error}` });
+      return;
+    }
+    const ids = new Set(back.ids);
+    const missing = get().objects.filter((object) => !ids.has(object.objectId));
+    set({
+      owlText: xml,
+      notice:
+        missing.length === 0
+          ? `OWL 往返通过，${back.ids.length} 个对象。`
+          : `OWL 往返丢了 ${missing.length} 个对象。`,
+    });
+  },
+  checkCycle: () => {
+    const back = importOwl(`<rdf:RDF evosim:cycle="System>Module>System"/>`);
+    set({
+      notice: !back.ok
+        ? `环已拒绝：${back.cycle?.join(" → ") || back.error}`
+        : "环检测没有拦住导入。",
+    });
+  },
+  openTab: () =>
+    set((state) => {
+      const id = `tab-${state.tabs.length + 1}`;
+      const tab: WorkspaceTab = {
+        id,
+        title: `视图 ${state.tabs.length + 1}`,
+        pinned: false,
+        layout: state.layout,
+        query: state.query,
+      };
+      return { tabs: [...state.tabs, tab], activeTabId: id };
+    }),
+  closeTab: (id) =>
+    set((state) => {
+      const tab = state.tabs.find((item) => item.id === id);
+      if (!tab || tab.pinned || state.tabs.length === 1) {
+        return { notice: tab?.pinned ? "固定标签不能关。" : "至少留一个标签。" };
+      }
+      const tabs = state.tabs.filter((item) => item.id !== id);
+      const active = state.activeTabId === id ? tabs[tabs.length - 1] : tabs.find((item) => item.id === state.activeTabId)!;
+      return {
+        tabs,
+        activeTabId: active.id,
+        layout: active.layout,
+        query: active.query,
+        ...viewFor(state.objects, state.tags, active.query, state.role),
+      };
+    }),
+  pinTab: (id) =>
+    set((state) => ({
+      tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, pinned: !tab.pinned } : tab)),
+    })),
+  activateTab: (id) => {
+    const tab = get().tabs.find((item) => item.id === id);
+    if (!tab) return;
+    set({
+      activeTabId: id,
+      layout: tab.layout,
+      query: tab.query,
+      ...viewFor(get().objects, get().tags, tab.query, get().role),
+    });
+  },
+  setRole: (role) => {
+    const state = get();
+    const visible = visibleObjects(state.objects, role);
+    const visibleIds = new Set(visible.map((object) => object.objectId));
+    set({
+      role,
+      selectedId: state.selectedId && visibleIds.has(state.selectedId) ? state.selectedId : null,
+      ...viewFor(state.objects, state.tags, state.query, role),
+      notice: `${ROLE_LABEL[role]}可见 ${visible.length}/${state.objects.length}。检索在打分前按密级过滤。`,
+    });
+  },
+  setOpAuth: (opAuth) =>
+    set({
+      opAuth,
+      notice: `操作授权：${OP_AUTH_LABEL[opAuth]}。`,
+    }),
+  setAuditOk: (auditOk) => set({ auditOk, notice: auditOk ? "审计可以落盘。" : "审计落盘失败，写入会被拒绝。" }),
+  setConfirmed: (confirmed) => set({ confirmed }),
+  setDraftText: (text) =>
+    set({
+      draftText: text,
+      draftDirty: text !== get().guardText,
+    }),
+  commitDraft: () => {
+    const state = get();
+    const result = tryWrite({
+      file: { path: state.guardPath, revision: state.guardRevision, text: state.guardText },
+      path: state.guardPath,
+      baseRevision: state.guardRevision,
+      text: state.draftText,
+      agentId: "user",
+      role: state.role,
+      opAuth: state.opAuth,
+      auditOk: state.auditOk,
+      confirmed: state.confirmed,
+    });
+    if (!result.ok) {
+      set({ notice: result.reason, conflictName: result.conflictName ?? null });
+      return;
+    }
+    const pushed = pushCheckpoint(
+      state.checkpoints,
+      state.checkpointPointer,
+      { text: result.file.text, revision: result.file.revision },
+      "提交草稿",
+    );
+    set({
+      guardText: result.file.text,
+      guardRevision: result.file.revision,
+      draftText: result.file.text,
+      draftDirty: false,
+      checkpoints: pushed.history,
+      checkpointPointer: pushed.pointer,
+      conflictName: null,
+      notice: `已提交，修订 ${result.file.revision}。草稿在提交前不改已落盘文本。`,
+    });
+  },
+  rememberAgentBase: () => {
+    const revision = get().guardRevision;
+    set({ agentBase: revision, notice: `Agent A 记住修订 ${revision}。` });
+  },
+  agentRace: (who) => {
+    const state = get();
+    const file = { path: state.guardPath, revision: state.guardRevision, text: state.guardText };
+    const baseRevision = who === "b" ? state.guardRevision : state.agentBase;
+    const text = who === "b" ? `${state.guardText}\nB 抢先写入。` : `${state.guardText}\nA 的旧修订。`;
+    const result = tryWrite({
+      file,
+      path: file.path,
+      baseRevision,
+      text,
+      agentId: who === "b" ? "agent-b" : "agent-a",
+      role: "developer",
+      opAuth: "auto_accept_edit",
+      auditOk: true,
+    });
+    if (!result.ok) {
+      set({
+        notice: `${who === "b" ? "Agent B" : "Agent A"}：${result.reason}`,
+        conflictName: result.conflictName ?? null,
+      });
+      return;
+    }
+    const pushed = pushCheckpoint(
+      state.checkpoints,
+      state.checkpointPointer,
+      { text: result.file.text, revision: result.file.revision },
+      who === "b" ? "Agent B" : "Agent A",
+    );
+    set({
+      guardText: result.file.text,
+      guardRevision: result.file.revision,
+      draftText: result.file.text,
+      draftDirty: false,
+      checkpoints: pushed.history,
+      checkpointPointer: pushed.pointer,
+      conflictName: null,
+      notice: `${who === "b" ? "Agent B" : "Agent A"} 写入成功，修订 ${result.file.revision}。`,
+    });
+  },
+  probePath: (path) => {
+    const state = get();
+    const file = { path, revision: 1, text: "probe" };
+    const result = tryWrite({
+      file,
+      path,
+      baseRevision: 1,
+      text: "probe-next",
+      agentId: "probe",
+      role: state.role,
+      opAuth: state.opAuth,
+      auditOk: state.auditOk,
+      confirmed: state.confirmed,
+    });
+    set({
+      notice: result.ok ? `${path} 允许写入。` : result.reason,
+      conflictName: result.ok ? null : (result.conflictName ?? null),
+    });
+  },
+  toggleBlocker: (id) =>
+    set((state) => ({
+      blockers: state.blockers.includes(id)
+        ? state.blockers.filter((item) => item !== id)
+        : [...state.blockers, id],
+    })),
+  snapshot: () => {
+    const state = get();
+    const active = state.draftDirty ? [...state.blockers, "uncommitted_draft"] : state.blockers;
+    const result = takeSnapshot(active);
+    set({
+      notice: result.ok
+        ? "静默期通过，可以 VACUUM INTO。"
+        : `快照被阻断：${result.blocker}。`,
+    });
+  },
+  rollback: (steps) => {
+    const state = get();
+    const result = rollbackPointer(state.checkpoints.length, state.checkpointPointer, steps);
+    if (!result.ok) {
+      set({ notice: `回退 ${steps} 步越界，指针仍在 ${state.checkpointPointer}。` });
+      return;
+    }
+    const point = state.checkpoints[result.pointer];
+    if (!point) {
+      set({ notice: "回退目标不存在。" });
+      return;
+    }
+    set({
+      checkpointPointer: result.pointer,
+      guardText: point.text,
+      guardRevision: point.revision,
+      draftText: point.text,
+      draftDirty: false,
+      notice: `已回退到「${point.label}」，修订 ${point.revision}。`,
+    });
+  },
+  probeMcp: (bind, tls) => {
+    const result = bindMcp(bind, tls);
+    set({ notice: result.ok ? `MCP 可以监听 ${bind}。` : result.reason });
+  },
+  runWave3: () => {
+    const rows = runWave3Acceptance(get().objects, get().tags);
+    const passed = rows.filter((row) => row.pass).length;
+    set({ wave3: rows, notice: `Wave 3 验收 ${passed}/${rows.length}。` });
+  },
+}));
+
+export function layoutEditable(layout: LayoutId) {
+  return LAYOUTS.find((item) => item.id === layout)?.editable ?? false;
+}
