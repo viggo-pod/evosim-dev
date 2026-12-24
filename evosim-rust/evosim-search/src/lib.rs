@@ -1,5 +1,6 @@
 //! Hybrid search without a vector database.
 //! Lexical, fuzzy, filter, and graph channels fuse with RRF.
+//! Semantic ids may come from an external vector store; this crate still does not open one.
 //! A missing vector index degrades the semantic channel instead of failing the query.
 
 pub const RRF_K: f64 = 61.0;
@@ -57,6 +58,7 @@ pub struct SearchQuery {
     pub max_access: Access,
     pub query_vector: Option<Vec<f32>>,
     pub doc_vectors: Vec<(String, Vec<f32>)>,
+    pub vector_ids: Vec<String>,
 }
 
 impl SearchQuery {
@@ -70,6 +72,7 @@ impl SearchQuery {
             max_access: Access::Internal,
             query_vector: None,
             doc_vectors: Vec::new(),
+            vector_ids: Vec::new(),
         }
     }
 }
@@ -172,6 +175,20 @@ pub fn search(docs: &[Doc], query: &SearchQuery) -> SearchResult {
         let mut ids: Vec<String> = candidates.iter().map(|doc| doc.id.clone()).collect();
         ids.sort();
         rankings.push(ids);
+    }
+    if !query.vector_ids.is_empty() {
+        let mut external = Vec::new();
+        for id in &query.vector_ids {
+            if external.iter().any(|seen| seen == id) {
+                continue;
+            }
+            if candidates.iter().any(|doc| &doc.id == id) {
+                external.push(id.clone());
+            }
+        }
+        if !external.is_empty() {
+            rankings.push(external);
+        }
     }
     if channel == Channel::Semantic && vector_ready {
         if let Some(vector) = &query.query_vector {
@@ -651,6 +668,36 @@ mod tests {
         assert_eq!(result.hits[0].citation.locator, "gdd/pay.md");
         assert_eq!(result.hits[0].citation.source_revision, 3);
         assert_eq!(result.clusters, vec![("order".into(), vec!["pay".into()])]);
+    }
+
+    #[test]
+    fn external_vector_ids_fuse_without_local_vectors() {
+        let docs = vec![
+            doc("order", "订单", "commerce", Access::Internal, "gdd/order.md"),
+            doc("pay", "结算规范", "order", Access::Internal, "gdd/pay.md"),
+        ];
+        let mut query = SearchQuery::new("支付");
+        query.vector_ids = vec!["order".into(), "pay".into()];
+        assert!(query.query_vector.is_none());
+        assert!(query.doc_vectors.is_empty());
+        let fused = search(&docs, &query);
+        assert_eq!(fused.status, SearchStatus::Degraded);
+        assert!(fused.hits.iter().any(|hit| hit.id == "order"));
+
+        query.vector_ids = vec!["missing".into()];
+        let invented = search(&docs, &query);
+        assert!(invented.hits.iter().all(|hit| hit.id != "missing"));
+        assert_eq!(
+            invented.hits.iter().map(|hit| hit.id.as_str()).collect::<Vec<_>>(),
+            vec!["pay"]
+        );
+
+        let lexical = search(&docs, &SearchQuery::new("支付"));
+        assert_eq!(lexical.status, SearchStatus::Degraded);
+        assert_eq!(
+            lexical.hits.iter().map(|hit| hit.id.as_str()).collect::<Vec<_>>(),
+            vec!["pay"]
+        );
     }
 
     #[test]

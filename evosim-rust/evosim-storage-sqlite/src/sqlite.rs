@@ -5,7 +5,7 @@ use evosim_auth::{authorize_write, OpAuth, Role, WriteDeny};
 use evosim_content_id::identity_from_bytes;
 use evosim_fs_guard::protection_reason;
 use evosim_judge::{judge_t1, judge_t3, Subject, Verdict};
-use evosim_vector_index::{IndexError, MemoryIndex};
+use evosim_vector_index::{IndexError, LanceStore};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, Row, SqliteConnection};
 
@@ -28,6 +28,7 @@ pub struct StoredJudgment {
 pub struct Store {
     conn: SqliteConnection,
     blockers: Vec<String>,
+    lance: LanceStore,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,7 +50,8 @@ impl Store {
             .create_if_missing(true);
         let mut conn = SqliteConnection::connect_with(&options).await.map_err(db)?;
         migrate(&mut conn).await?;
-        Ok(Self { conn, blockers: Vec::new() })
+        let lance = open_lance(path).await?;
+        Ok(Self { conn, blockers: Vec::new(), lance })
     }
 
     pub async fn open_existing(path: &Path) -> Result<Self, SnapshotError> {
@@ -60,7 +62,8 @@ impl Store {
         let options = SqliteConnectOptions::from_str(&format!("sqlite:{text}")).map_err(db)?;
         let mut conn = SqliteConnection::connect_with(&options).await.map_err(db)?;
         migrate(&mut conn).await?;
-        Ok(Self { conn, blockers: Vec::new() })
+        let lance = open_lance(path).await?;
+        Ok(Self { conn, blockers: Vec::new(), lance })
     }
 
     pub async fn schema_version(&mut self) -> Result<i64, SnapshotError> {
@@ -410,8 +413,6 @@ impl Store {
         if exists != 1 {
             return Err(SnapshotError::Database("对象不存在".to_string()));
         }
-        let mut index = self.load_index().await?;
-        index.upsert(object_id, vector).map_err(index_reason)?;
         let encoded = serde_json::to_string(vector).map_err(|_| SnapshotError::Database("向量损坏".to_string()))?;
         sqlx::query(
             "INSERT INTO vectors (object_id, values_json) VALUES (?, ?)
@@ -422,28 +423,13 @@ impl Store {
         .execute(&mut self.conn)
         .await
         .map_err(db)?;
+        self.lance.upsert(object_id, vector).await.map_err(index_reason)?;
         Ok(())
     }
 
     pub async fn search_vectors(&mut self, query: &[f32], k: usize) -> Result<Vec<(String, f32)>, SnapshotError> {
-        let index = self.load_index().await?;
-        let hits = index.search(query, k).map_err(index_reason)?;
+        let hits = self.lance.search(query, k).await.map_err(index_reason)?;
         Ok(hits.into_iter().map(|hit| (hit.id, hit.score)).collect())
-    }
-
-    async fn load_index(&mut self) -> Result<MemoryIndex, SnapshotError> {
-        let rows = sqlx::query("SELECT object_id, values_json FROM vectors ORDER BY object_id")
-            .fetch_all(&mut self.conn)
-            .await
-            .map_err(db)?;
-        let mut index = MemoryIndex::new();
-        for row in rows {
-            let id: String = row.try_get(0).map_err(db)?;
-            let raw: String = row.try_get(1).map_err(db)?;
-            let values: Vec<f32> = serde_json::from_str(&raw).map_err(|_| SnapshotError::Database("向量损坏".to_string()))?;
-            index.upsert(&id, &values).map_err(index_reason)?;
-        }
-        Ok(index)
     }
 
     async fn subjects(&mut self) -> Result<Vec<Subject>, SnapshotError> {
@@ -968,11 +954,22 @@ fn index_reason(error: IndexError) -> SnapshotError {
     match error {
         IndexError::Empty => SnapshotError::Database("向量不能是空的".to_string()),
         IndexError::Dimension { .. } => SnapshotError::Database("向量维度不一致".to_string()),
+        IndexError::Store(message) => SnapshotError::Database(message),
     }
 }
 
 fn db(err: impl std::fmt::Display) -> SnapshotError {
     SnapshotError::Database(err.to_string())
+}
+
+fn lance_path(path: &Path) -> std::path::PathBuf {
+    let mut owned = path.as_os_str().to_os_string();
+    owned.push(".lance");
+    std::path::PathBuf::from(owned)
+}
+
+async fn open_lance(path: &Path) -> Result<LanceStore, SnapshotError> {
+    LanceStore::open(&lance_path(path)).await.map_err(SnapshotError::Database)
 }
 
 #[cfg(test)]
@@ -1237,13 +1234,19 @@ mod tests {
         let hits = store.search_vectors(&[1.0, 0.0], 1).await.unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].0, "pay");
+        drop(store);
+        let mut store = Store::open_existing(&path).await.unwrap();
+        let reopened = store.search_vectors(&[1.0, 0.0], 1).await.unwrap();
+        assert_eq!(reopened[0].0, "pay");
         assert_eq!(
             store.upsert_vector("pay", &[1.0]).await.unwrap_err(),
             SnapshotError::Database("向量维度不一致".into())
         );
         let still = store.search_vectors(&[1.0, 0.0], 1).await.unwrap();
         assert_eq!(still[0].0, "pay");
+        drop(store);
         let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(super::lance_path(&path));
     }
 
     #[tokio::test]

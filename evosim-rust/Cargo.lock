@@ -2003,7 +2003,9 @@ dependencies = [
 name = "evosim-vector-index"
 version = "0.1.0"
 dependencies = [
+ "futures",
  "lancedb",
+ "tokio",
 ]
 
 [[package]]

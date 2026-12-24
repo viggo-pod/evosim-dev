@@ -1,5 +1,9 @@
-//! In-memory vector index. LanceDB is linked so Cargo keeps the crate.
-//! Search still goes through MemoryIndex. GitHub Actions compiles Lance.
+//! Vector index. MemoryIndex stays in memory. LanceStore opens a LanceDB database.
+//! GitHub Actions compiles Lance.
+
+mod lance_store;
+
+pub use lance_store::LanceStore;
 
 /// Names a public LanceDB error type so the crate cannot be dropped.
 /// This does not open a database.
@@ -11,6 +15,7 @@ pub fn lancedb_linked() -> &'static str {
 pub enum IndexError {
     Empty,
     Dimension { expected: usize, got: usize },
+    Store(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]

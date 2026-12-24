@@ -46,7 +46,7 @@ axum = "0.8"
 # Cargo unifies 1.x and will not build both. Content hashes stay BLAKE3.
 # Referenced by evosim-mcp-gateway. That crate does not open a socket.
 rmcp = "=3.9.0"
-# Referenced by evosim-vector-index. MemoryIndex remains the search backend.
+# Referenced by evosim-vector-index. LanceStore opens a local database.
 # The 4 GiB sandbox cannot compile lance-bitpacking. Public GitHub runners can.
 lancedb = "=0.42.0"
 # Referenced by evosim-actions.

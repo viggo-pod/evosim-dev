@@ -8,3 +8,5 @@ publish.workspace = true
 
 [dependencies]
 lancedb = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
+futures = "0.3"
