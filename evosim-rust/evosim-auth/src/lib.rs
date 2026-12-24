@@ -108,18 +108,33 @@ struct AuditRow {
 }
 
 /// Minute → tally, kept in ascending minute order. One row per minute.
+/// `record` returns `Err` when the durable sink rejects the write, and that
+/// failure is `audit_ok = false` on the authorize path.
 pub struct AuditLog {
     rows: BTreeMap<i64, AuditRow>,
+    sink: Option<Box<dyn FnMut(i64, &str) -> Result<(), String>>>,
 }
 
 impl AuditLog {
     pub fn new() -> Self {
         Self {
             rows: BTreeMap::new(),
+            sink: None,
         }
     }
 
-    pub fn record(&mut self, minute: i64, message: &str) {
+    /// Replace the durable audit write. The next `record` calls it before tallying.
+    pub fn set_sink<F>(&mut self, sink: F)
+    where
+        F: FnMut(i64, &str) -> Result<(), String> + 'static,
+    {
+        self.sink = Some(Box::new(sink));
+    }
+
+    pub fn record(&mut self, minute: i64, message: &str) -> Result<(), String> {
+        if let Some(sink) = self.sink.as_mut() {
+            sink(minute, message)?;
+        }
         if let Some(row) = self.rows.get_mut(&minute) {
             row.count += 1;
         } else {
@@ -131,6 +146,21 @@ impl AuditLog {
                 },
             );
         }
+        Ok(())
+    }
+
+    /// Record the audit row, then authorize. A failed audit write is denied
+    /// before role, plan, or confirm can allow the request.
+    pub fn authorize(
+        &mut self,
+        minute: i64,
+        message: &str,
+        role: Role,
+        op: OpAuth,
+        confirmed: bool,
+    ) -> Result<(), WriteDeny> {
+        let audit_ok = self.record(minute, message).is_ok();
+        authorize_write(role, op, audit_ok, confirmed)
     }
 
     pub fn minute_count(&self, minute: i64) -> u64 {
@@ -181,6 +211,32 @@ mod tests {
     }
 
     #[test]
+    fn failed_audit_write_denies_before_any_allow() {
+        assert_eq!(authorize_write(Role::Admin, OpAuth::Full, true, true), Ok(()));
+        assert_eq!(
+            authorize_write(Role::Admin, OpAuth::Full, false, true),
+            Err(WriteDeny::AuditFailed)
+        );
+
+        let mut log = AuditLog::new();
+        assert_eq!(log.authorize(1, "kept", Role::Admin, OpAuth::Full, true), Ok(()));
+        assert_eq!(log.minute_count(1), 1);
+
+        log.set_sink(|_minute, _message| Err("审计落盘失败".to_string()));
+        assert_eq!(log.record(2, "lost"), Err("审计落盘失败".to_string()));
+        assert_eq!(log.minute_count(2), 0);
+        assert_eq!(
+            log.authorize(3, "lost", Role::Admin, OpAuth::Full, true),
+            Err(WriteDeny::AuditFailed)
+        );
+        assert_eq!(log.minute_count(3), 0);
+        assert_eq!(
+            log.authorize(4, "lost", Role::Guest, OpAuth::Full, true),
+            Err(WriteDeny::AuditFailed)
+        );
+    }
+
+    #[test]
     fn fence_rejects_a_grant_issued_before_retire() {
         let mut epoch = Epoch::new(4);
         let grant_epoch = epoch.current;
@@ -194,12 +250,12 @@ mod tests {
     #[test]
     fn same_minute_records_count_as_two_and_len_stays_one() {
         let mut log = AuditLog::new();
-        log.record(10, "first");
-        log.record(10, "second");
+        log.record(10, "first").unwrap();
+        log.record(10, "second").unwrap();
         assert_eq!(log.minute_count(10), 2);
         assert_eq!(log.len(), 1);
         assert_eq!(log.rows.get(&10).unwrap().message, "first");
-        log.record(11, "other");
+        log.record(11, "other").unwrap();
         assert_eq!(log.len(), 2);
         assert_eq!(log.minute_count(11), 1);
         assert_eq!(log.minute_count(9), 0);
@@ -211,8 +267,8 @@ mod tests {
         let today: i64 = 100;
         let stale = (today - 31) * 1440;
         let fresh = today * 1440;
-        log.record(stale, "old");
-        log.record(fresh, "today");
+        log.record(stale, "old").unwrap();
+        log.record(fresh, "today").unwrap();
         log.trim(today, RETENTION_ROWS, RETENTION_DAYS);
         assert_eq!(log.len(), 1);
         assert_eq!(log.minute_count(stale), 0);
@@ -222,9 +278,9 @@ mod tests {
     #[test]
     fn trim_with_max_rows_1_keeps_only_the_newest_minute() {
         let mut log = AuditLog::new();
-        log.record(1, "oldest");
-        log.record(2, "middle");
-        log.record(3, "newest");
+        log.record(1, "oldest").unwrap();
+        log.record(2, "middle").unwrap();
+        log.record(3, "newest").unwrap();
         log.trim(10, 1, RETENTION_DAYS);
         assert_eq!(log.len(), 1);
         assert_eq!(log.minute_count(3), 1);

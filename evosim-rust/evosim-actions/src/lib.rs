@@ -222,50 +222,91 @@ pub struct WeightedEdge<'a> {
     pub weight: i64,
 }
 
-pub fn impact(edges: &[WeightedEdge<'_>], origin: &str) -> Vec<(String, i64)> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImpactBeat {
+    pub step: usize,
+    pub node_id: String,
+    pub weight: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Impact {
+    pub weights: Vec<(String, i64)>,
+    pub beats: Vec<ImpactBeat>,
+}
+
+pub fn impact(edges: &[WeightedEdge<'_>], origin: &str) -> Impact {
     let mut outgoing: HashMap<&str, Vec<(&str, i64)>> = HashMap::new();
     for edge in edges {
         outgoing.entry(edge.from).or_default().push((edge.to, edge.weight.max(0)));
     }
     if outgoing.get(origin).is_none_or(|next| next.is_empty()) {
-        return Vec::new();
+        return Impact { weights: Vec::new(), beats: Vec::new() };
     }
 
     let mut best: HashMap<&str, i64> = HashMap::from([(origin, 0)]);
     let mut seen = HashSet::from([origin]);
     let mut queue = VecDeque::from([origin]);
+    let mut beats: Vec<ImpactBeat> = Vec::new();
+    let mut beat_index: HashMap<&str, usize> = HashMap::new();
     while let Some(node) = queue.pop_front() {
         let base = best[&node];
         let Some(next) = outgoing.get(node) else { continue };
         for &(to, weight) in next {
             let candidate = base.saturating_add(weight);
             match best.get_mut(to) {
-                Some(prev) if candidate > *prev => *prev = candidate,
+                Some(prev) if candidate > *prev => {
+                    *prev = candidate;
+                    if let Some(&index) = beat_index.get(to) {
+                        beats[index].weight = candidate;
+                    }
+                }
                 Some(_) => {}
                 None => {
                     best.insert(to, candidate);
                 }
             }
             if seen.insert(to) {
+                let step = beats.len() + 1;
+                beat_index.insert(to, beats.len());
+                beats.push(ImpactBeat { step, node_id: to.to_string(), weight: candidate });
                 queue.push_back(to);
             }
         }
     }
 
-    let mut reached: Vec<(String, i64)> = best
+    let mut weights: Vec<(String, i64)> = best
         .into_iter()
         .filter(|(id, _)| *id != origin)
         .map(|(id, weight)| (id.to_string(), weight))
         .collect();
-    reached.sort_by(|left, right| left.0.cmp(&right.0));
-    reached
+    weights.sort_by(|left, right| left.0.cmp(&right.0));
+    Impact { weights, beats }
 }
 
-pub fn submit_steps(schema_ok: bool) -> Result<[&'static str; 5], &'static str> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutedStep {
+    pub index: usize,
+    pub name: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepSubmission {
+    pub error: Option<&'static str>,
+    pub executed: Vec<ExecutedStep>,
+}
+
+pub fn submit_steps(schema_ok: bool) -> StepSubmission {
     if !schema_ok {
-        return Err("结构校验失败");
+        return StepSubmission { error: Some("结构校验失败"), executed: Vec::new() };
     }
-    Ok(["影响范围", "结构校验", "缺口分析", "变化总结", "联动报告"])
+    const NAMES: [&str; 5] = ["影响范围", "结构校验", "缺口分析", "变化总结", "联动报告"];
+    let executed = NAMES
+        .into_iter()
+        .enumerate()
+        .map(|(offset, name)| ExecutedStep { index: offset + 1, name })
+        .collect();
+    StepSubmission { error: None, executed }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -274,6 +315,9 @@ pub struct ActionRecord {
     pub name: &'static str,
     pub status: &'static str,
     pub blocked_reason: Option<&'static str>,
+    pub assigned_to: Option<String>,
+    pub priority: Option<String>,
+    pub due_date: Option<String>,
 }
 
 pub struct Catalog {
@@ -290,32 +334,64 @@ impl Catalog {
         if title.trim().is_empty() {
             return Err("参数不合法");
         }
-        self.push("create-module", block)
+        self.push("create-module", block, None, None, None)
     }
 
     pub fn invoke_link(&mut self, from: &str, to: &str, block: bool) -> Result<ActionRecord, &'static str> {
         if from.is_empty() || to.is_empty() {
             return Err("参数不合法");
         }
-        self.push("link-nodes", block)
+        self.push("link-nodes", block, None, None, None)
     }
 
-    pub fn open_gaps(&mut self, text: &str) -> Vec<ActionRecord> {
+    /// One done `close-gap` action per non-empty `/btw` gap.
+    /// Assignment is stored on the action record only. Nothing is written to an ontology database.
+    pub fn open_gaps(
+        &mut self,
+        text: &str,
+        assigned_to: &str,
+        priority: &str,
+        due_date: &str,
+    ) -> Result<Vec<ActionRecord>, &'static str> {
+        if assigned_to.trim().is_empty() {
+            return Err("参数不合法");
+        }
+        let assigned_to = assigned_to.to_string();
+        let priority = priority.to_string();
+        let due_date = due_date.to_string();
         let mut opened = Vec::new();
         for _gap in extract_btw(text) {
-            let Ok(action) = self.push("close-gap", false) else { continue };
+            let Ok(action) = self.push(
+                "close-gap",
+                false,
+                Some(assigned_to.clone()),
+                Some(priority.clone()),
+                Some(due_date.clone()),
+            ) else {
+                continue;
+            };
             opened.push(action);
         }
-        opened
+        Ok(opened)
     }
 
-    fn push(&mut self, name: &'static str, block: bool) -> Result<ActionRecord, &'static str> {
+    fn push(
+        &mut self,
+        name: &'static str,
+        block: bool,
+        assigned_to: Option<String>,
+        priority: Option<String>,
+        due_date: Option<String>,
+    ) -> Result<ActionRecord, &'static str> {
         self.next += 1;
         let action = ActionRecord {
             id: format!("act-{}", self.next),
             name,
             status: if block { "blocked" } else { "done" },
             blocked_reason: if block { Some("需要确认后才能改图。") } else { None },
+            assigned_to,
+            priority,
+            due_date,
         };
         self.actions.push(action.clone());
         Ok(action)
@@ -380,19 +456,19 @@ mod tests {
             WeightedEdge { from: "a", to: "b", weight: 2 },
             WeightedEdge { from: "b", to: "c", weight: 3 },
         ];
-        assert_eq!(impact(&chain, "a"), vec![("b".into(), 2), ("c".into(), 5)]);
+        assert_eq!(impact(&chain, "a").weights, vec![("b".into(), 2), ("c".into(), 5)]);
 
         let cycle = [
             WeightedEdge { from: "a", to: "b", weight: 4 },
             WeightedEdge { from: "b", to: "a", weight: 9 },
         ];
-        assert_eq!(impact(&cycle, "a"), vec![("b".into(), 4)]);
+        assert_eq!(impact(&cycle, "a").weights, vec![("b".into(), 4)]);
 
         let negative = [
             WeightedEdge { from: "a", to: "b", weight: -5 },
             WeightedEdge { from: "b", to: "c", weight: 3 },
         ];
-        assert_eq!(impact(&negative, "a"), vec![("b".into(), 0), ("c".into(), 3)]);
+        assert_eq!(impact(&negative, "a").weights, vec![("b".into(), 0), ("c".into(), 3)]);
 
         let later = [
             WeightedEdge { from: "a", to: "b", weight: 1 },
@@ -400,34 +476,131 @@ mod tests {
             WeightedEdge { from: "b", to: "d", weight: 1 },
             WeightedEdge { from: "c", to: "b", weight: 50 },
         ];
-        assert_eq!(impact(&later, "a"), vec![("b".into(), 51), ("c".into(), 1), ("d".into(), 2)]);
+        let later_impact = impact(&later, "a");
+        assert_eq!(later_impact.weights, vec![("b".into(), 51), ("c".into(), 1), ("d".into(), 2)]);
+        assert_eq!(
+            later_impact.beats,
+            vec![
+                ImpactBeat { step: 1, node_id: "b".into(), weight: 51 },
+                ImpactBeat { step: 2, node_id: "c".into(), weight: 1 },
+                ImpactBeat { step: 3, node_id: "d".into(), weight: 2 },
+            ]
+        );
 
-        assert!(impact(&chain, "c").is_empty());
-        assert!(impact(&[], "a").is_empty());
-        assert!(impact(&[WeightedEdge { from: "b", to: "c", weight: 1 }], "a").is_empty());
+        assert!(impact(&chain, "c").weights.is_empty());
+        assert!(impact(&[], "a").weights.is_empty());
+        assert!(impact(&[WeightedEdge { from: "b", to: "c", weight: 1 }], "a").weights.is_empty());
+    }
+
+    #[test]
+    fn impact_beats_follow_two_hops_stop_on_cycles_and_stay_empty_when_isolated() {
+        let chain = [
+            WeightedEdge { from: "a", to: "b", weight: 2 },
+            WeightedEdge { from: "b", to: "c", weight: 3 },
+        ];
+        let two_hops = impact(&chain, "a");
+        assert_eq!(two_hops.weights, vec![("b".into(), 2), ("c".into(), 5)]);
+        assert_eq!(
+            two_hops.beats,
+            vec![
+                ImpactBeat { step: 1, node_id: "b".into(), weight: 2 },
+                ImpactBeat { step: 2, node_id: "c".into(), weight: 5 },
+            ]
+        );
+
+        let cycle = [
+            WeightedEdge { from: "a", to: "b", weight: 4 },
+            WeightedEdge { from: "b", to: "a", weight: 9 },
+        ];
+        let looped = impact(&cycle, "a");
+        assert_eq!(looped.weights, vec![("b".into(), 4)]);
+        assert_eq!(looped.beats, vec![ImpactBeat { step: 1, node_id: "b".into(), weight: 4 }]);
+
+        let longer = [
+            WeightedEdge { from: "a", to: "b", weight: 4 },
+            WeightedEdge { from: "b", to: "c", weight: 1 },
+            WeightedEdge { from: "c", to: "a", weight: 9 },
+        ];
+        let around = impact(&longer, "a");
+        assert_eq!(around.weights, vec![("b".into(), 4), ("c".into(), 5)]);
+        assert_eq!(
+            around.beats,
+            vec![
+                ImpactBeat { step: 1, node_id: "b".into(), weight: 4 },
+                ImpactBeat { step: 2, node_id: "c".into(), weight: 5 },
+            ]
+        );
+
+        let isolated = impact(&chain, "c");
+        assert!(isolated.weights.is_empty());
+        assert!(isolated.beats.is_empty());
+        let no_edges = impact(&[], "origin");
+        assert!(no_edges.weights.is_empty());
+        assert!(no_edges.beats.is_empty());
     }
 
     #[test]
     fn submit_steps_stop_when_schema_is_rejected() {
-        assert_eq!(submit_steps(false).unwrap_err(), "结构校验失败");
-        assert_eq!(submit_steps(true).unwrap(), ["影响范围", "结构校验", "缺口分析", "变化总结", "联动报告"]);
+        let rejected = submit_steps(false);
+        assert_eq!(rejected.error, Some("结构校验失败"));
+        assert!(rejected.executed.is_empty());
+        assert!(rejected.executed.iter().all(|step| step.name != "缺口分析" && step.name != "变化总结" && step.name != "联动报告"));
+
+        let ran = submit_steps(true);
+        assert_eq!(ran.error, None);
+        assert_eq!(
+            ran.executed,
+            vec![
+                ExecutedStep { index: 1, name: "影响范围" },
+                ExecutedStep { index: 2, name: "结构校验" },
+                ExecutedStep { index: 3, name: "缺口分析" },
+                ExecutedStep { index: 4, name: "变化总结" },
+                ExecutedStep { index: 5, name: "联动报告" },
+            ]
+        );
     }
 
     #[test]
     fn open_gaps_creates_done_close_gap_actions() {
         let mut catalog = Catalog::new();
-        assert!(catalog.open_gaps("").is_empty());
-        assert!(catalog.open_gaps("hello").is_empty());
-        let opened = catalog.open_gaps("/btw 缺结算\nhello");
+        assert!(catalog.open_gaps("", "ada", "normal", "2026-12-31").unwrap().is_empty());
+        assert!(catalog.open_gaps("hello", "ada", "normal", "2026-12-31").unwrap().is_empty());
+        let opened = catalog.open_gaps("/btw 缺结算\nhello", "ada", "high", "2026-12-31").unwrap();
         assert_eq!(opened, vec![ActionRecord {
             id: "act-1".into(),
             name: "close-gap",
             status: "done",
             blocked_reason: None,
+            assigned_to: Some("ada".into()),
+            priority: Some("high".into()),
+            due_date: Some("2026-12-31".into()),
         }]);
         assert_eq!(catalog.actions, opened);
-        assert_eq!(catalog.invoke_create("结算", false).unwrap().id, "act-2");
-        assert!(catalog.open_gaps("/btw   ").is_empty());
+        let created = catalog.invoke_create("结算", false).unwrap();
+        assert_eq!(created.id, "act-2");
+        assert_eq!(created.assigned_to, None);
+        assert_eq!(created.priority, None);
+        assert_eq!(created.due_date, None);
+        assert!(catalog.open_gaps("/btw   ", "ada", "normal", "2026-12-31").unwrap().is_empty());
         assert_eq!(catalog.invoke_link("a", "b", false).unwrap().id, "act-3");
+    }
+
+    #[test]
+    fn close_gap_rejects_an_empty_assignee_without_storing_an_action() {
+        let mut catalog = Catalog::new();
+        assert_eq!(catalog.open_gaps("/btw 缺结算", "", "high", "2026-12-31").unwrap_err(), "参数不合法");
+        assert_eq!(catalog.open_gaps("/btw 缺结算", "   ", "high", "2026-12-31").unwrap_err(), "参数不合法");
+        assert!(catalog.actions.is_empty());
+        assert_eq!(catalog.invoke_create("结算", false).unwrap().id, "act-1");
+
+        let opened = catalog.open_gaps("/btw 缺结算\n/btw 补发票", "ada", "normal", "2026-06-01").unwrap();
+        assert_eq!(opened.len(), 2);
+        assert_eq!(opened[0].name, "close-gap");
+        assert_eq!(opened[0].assigned_to.as_deref(), Some("ada"));
+        assert_eq!(opened[0].priority.as_deref(), Some("normal"));
+        assert_eq!(opened[0].due_date.as_deref(), Some("2026-06-01"));
+        assert_eq!(opened[1].id, "act-3");
+        assert_eq!(opened[1].assigned_to.as_deref(), Some("ada"));
+        assert_eq!(catalog.actions[1..], opened);
     }
 }

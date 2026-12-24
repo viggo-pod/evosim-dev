@@ -267,6 +267,75 @@ pub fn same_path(left: &std::path::Path, right: &std::path::Path) -> std::io::Re
     same_file::is_same_file(left, right)
 }
 
+/// Write `bytes` to `conflict_name(path, agent_id)` under `root`, creating parent
+/// directories, and append one JSON object (`path`, `agent_id`, `base_revision`)
+/// as a line of `<root>/merge-queue.json`. Does not spawn git and does not create
+/// a worktree.
+pub fn enqueue_conflict(
+    root: &std::path::Path,
+    path: &str,
+    agent_id: &str,
+    base_revision: u64,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    if let Some(reason) = protection_reason(path) {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, reason));
+    }
+    let relative = conflict_relative(path, agent_id)?;
+    let dest = root.join(&relative);
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&dest, bytes)?;
+    let mut queue = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join("merge-queue.json"))?;
+    let line = format!(
+        "{{\"path\":{},\"agent_id\":{},\"base_revision\":{}}}\n",
+        json_string(path),
+        json_string(agent_id),
+        base_revision
+    );
+    std::io::Write::write_all(&mut queue, line.as_bytes())?;
+    Ok(())
+}
+
+fn conflict_relative(path: &str, agent_id: &str) -> std::io::Result<std::path::PathBuf> {
+    let name = conflict_name(path, agent_id);
+    let relative = std::path::PathBuf::from(&name);
+    let inside = !name.is_empty()
+        && !relative.is_absolute()
+        && relative
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_)));
+    if !inside {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "冲突路径必须位于工作区根内",
+        ));
+    }
+    Ok(relative)
+}
+
+fn json_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,5 +471,71 @@ mod tests {
         assert!(matches_glob("design/*.md", "design/pay.md").unwrap());
         locks.lock_root("notes").unwrap();
         assert_eq!(locks.lock_root("design/pay"), Err("子树已锁"));
+    }
+
+    fn scratch_root(label: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "evosim-fs-guard-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ))
+    }
+
+    #[test]
+    fn enqueue_conflict_writes_the_copy_and_appends_merge_queue() {
+        let root = scratch_root("queue");
+        let _ = fs::remove_dir_all(&root);
+        let bytes = b"left wins the bytes";
+        enqueue_conflict(&root, "design/pay.md", "agent b", 7, bytes).unwrap();
+        assert_eq!(fs::read(root.join("design/pay.conflict-agentb.md")).unwrap(), bytes);
+        assert!(!root.join("worktree").exists());
+        assert!(!root.join(".git").exists());
+        let queued = fs::read_to_string(root.join("merge-queue.json")).unwrap();
+        assert_eq!(
+            queued,
+            "{\"path\":\"design/pay.md\",\"agent_id\":\"agent b\",\"base_revision\":7}\n"
+        );
+        enqueue_conflict(&root, "design/a\"b.md", "agent-c", 8, b"second").unwrap();
+        let lines: Vec<_> = fs::read_to_string(root.join("merge-queue.json"))
+            .unwrap()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(
+            lines,
+            vec![
+                "{\"path\":\"design/pay.md\",\"agent_id\":\"agent b\",\"base_revision\":7}".to_string(),
+                "{\"path\":\"design/a\\\"b.md\",\"agent_id\":\"agent-c\",\"base_revision\":8}".to_string(),
+            ]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn enqueue_conflict_refuses_escape_and_protected_paths() {
+        let root = scratch_root("guard");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let outside = std::env::temp_dir().join(format!(
+            "evosim-fs-guard-escaped-{}.conflict-agent",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&outside);
+        assert!(enqueue_conflict(
+            &root,
+            &format!("../evosim-fs-guard-escaped-{}", std::process::id()),
+            "agent",
+            1,
+            b"nope"
+        )
+        .is_err());
+        assert!(!outside.exists());
+        assert!(enqueue_conflict(&root, ".git/config", "agent", 1, b"nope").is_err());
+        assert!(!root.join(".git").exists());
+        assert!(!root.join("merge-queue.json").exists());
+        let _ = fs::remove_dir_all(&root);
     }
 }

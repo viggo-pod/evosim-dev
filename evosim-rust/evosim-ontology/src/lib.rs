@@ -175,18 +175,51 @@ pub fn to_rdf(object: &OntologyObject) -> String {
     )
 }
 
+/// Only the subset this crate writes is accepted.
 pub fn from_rdf(xml_text: &str) -> Result<OntologyObject, String> {
-    if !xml_text.contains("<evosim:Object ") {
+    let mut rest = skip_ws(xml_text);
+    let (root_attrs, after_root, root_closed) = parse_open_tag(rest, "rdf:RDF")?;
+    attr_exact(&root_attrs, &["xmlns:evosim"])?;
+    if attr_value(&root_attrs, "xmlns:evosim")? != "https://evosim.dev/ontology#" {
         return Err("无法解析".to_string());
     }
+    if root_closed {
+        return Err("无法解析".to_string());
+    }
+    rest = skip_ws(after_root);
+    let (object_attrs, after_object, object_closed) = parse_open_tag(rest, "evosim:Object")?;
+    if !object_closed {
+        return Err("无法解析".to_string());
+    }
+    attr_exact(
+        &object_attrs,
+        &[
+            "evosim:id",
+            "evosim:type",
+            "evosim:domain",
+            "evosim:title",
+            "evosim:access",
+            "evosim:source",
+            "evosim:hash",
+        ],
+    )?;
+    rest = skip_ws(after_object);
+    let rest = rest
+        .strip_prefix("</rdf:RDF>")
+        .ok_or_else(|| "无法解析".to_string())?;
+    if !skip_ws(rest).is_empty() {
+        return Err("无法解析".to_string());
+    }
+    let source = attr_value(&object_attrs, "evosim:source")?;
+    let hash = attr_value(&object_attrs, "evosim:hash")?;
     Ok(OntologyObject {
-        id: attr(xml_text, "evosim:id")?,
-        object_type: attr(xml_text, "evosim:type")?,
-        domain: attr(xml_text, "evosim:domain")?,
-        title: attr(xml_text, "evosim:title")?,
-        access: attr(xml_text, "evosim:access")?,
-        source_path: attr(xml_text, "evosim:source").ok().filter(|value| !value.is_empty()),
-        integrity_hash: attr(xml_text, "evosim:hash").ok().filter(|value| !value.is_empty()),
+        id: attr_value(&object_attrs, "evosim:id")?.to_string(),
+        object_type: attr_value(&object_attrs, "evosim:type")?.to_string(),
+        domain: attr_value(&object_attrs, "evosim:domain")?.to_string(),
+        title: attr_value(&object_attrs, "evosim:title")?.to_string(),
+        access: attr_value(&object_attrs, "evosim:access")?.to_string(),
+        source_path: if source.is_empty() { None } else { Some(source.to_string()) },
+        integrity_hash: if hash.is_empty() { None } else { Some(hash.to_string()) },
         properties: Vec::new(),
         relations: Vec::new(),
     })
@@ -230,13 +263,77 @@ fn xml(value: &str) -> String {
     out
 }
 
-fn attr(xml_text: &str, name: &str) -> Result<String, String> {
-    let pattern = format!("{name}=\"");
-    let Some(start) = xml_text.find(&pattern) else { return Err("无法解析".to_string()) };
-    let rest = &xml_text[start + pattern.len()..];
-    let Some(end) = rest.find('"') else { return Err("无法解析".to_string()) };
-    let raw = rest[..end].to_string();
-    Ok(raw.replace(&entity("lt"), "<").replace(&entity("quot"), "\"").replace(&entity("amp"), "&"))
+fn skip_ws(input: &str) -> &str {
+    input.trim_start_matches([' ', '\t', '\n', '\r'])
+}
+
+fn unescape(raw: &str) -> String {
+    raw.replace(&entity("lt"), "<")
+        .replace(&entity("quot"), "\"")
+        .replace(&entity("amp"), "&")
+}
+
+fn parse_open_tag<'a>(input: &'a str, name: &str) -> Result<(Vec<(String, String)>, &'a str, bool), String> {
+    let rest = input.strip_prefix('<').ok_or_else(|| "无法解析".to_string())?;
+    let rest = rest.strip_prefix(name).ok_or_else(|| "无法解析".to_string())?;
+    match rest.chars().next() {
+        Some(ch) if ch.is_whitespace() || ch == '>' || ch == '/' => {}
+        _ => return Err("无法解析".to_string()),
+    }
+    parse_tag_tail(rest)
+}
+
+fn parse_tag_tail(input: &str) -> Result<(Vec<(String, String)>, &str, bool), String> {
+    let mut rest = input;
+    let mut attrs = Vec::new();
+    loop {
+        rest = skip_ws(rest);
+        if let Some(after) = rest.strip_prefix("/>") {
+            return Ok((attrs, after, true));
+        }
+        if let Some(after) = rest.strip_prefix('>') {
+            return Ok((attrs, after, false));
+        }
+        if rest.is_empty() || rest.starts_with('<') || rest.starts_with('/') {
+            return Err("无法解析".to_string());
+        }
+        let eq = rest.find('=').ok_or_else(|| "无法解析".to_string())?;
+        let name = rest[..eq].trim();
+        if name.is_empty() || name.chars().any(|ch| ch.is_whitespace() || matches!(ch, '<' | '>' | '/' | '"' | '\'')) {
+            return Err("无法解析".to_string());
+        }
+        let name = name.to_string();
+        if attrs.iter().any(|(key, _)| key == &name) {
+            return Err("无法解析".to_string());
+        }
+        rest = skip_ws(&rest[eq + 1..]);
+        let Some(quoted) = rest.strip_prefix('"') else {
+            return Err("无法解析".to_string());
+        };
+        let end = quoted.find('"').ok_or_else(|| "无法解析".to_string())?;
+        attrs.push((name, unescape(&quoted[..end])));
+        rest = &quoted[end + 1..];
+    }
+}
+
+fn attr_exact(attrs: &[(String, String)], names: &[&str]) -> Result<(), String> {
+    if attrs.len() != names.len() {
+        return Err("无法解析".to_string());
+    }
+    for name in names {
+        if !attrs.iter().any(|(key, _)| key == name) {
+            return Err("无法解析".to_string());
+        }
+    }
+    Ok(())
+}
+
+fn attr_value<'a>(attrs: &'a [(String, String)], name: &str) -> Result<&'a str, String> {
+    attrs
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+        .ok_or_else(|| "无法解析".to_string())
 }
 
 fn json_str(json: &str, key: &str) -> Option<String> {
@@ -302,6 +399,39 @@ mod tests {
         assert_eq!(eval_computed("sum", &[2, 3]).unwrap(), 5);
         assert_eq!(eval_computed("avg", &[]).unwrap_err(), "表达式不支持");
         assert_eq!(from_rdf("nope").unwrap_err(), "无法解析");
+    }
+
+    #[test]
+    fn generic_rdf_xml_is_rejected_and_emitted_subset_round_trips() {
+        let generic = r#"<?xml version="1.0"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+         xmlns:owl="http://www.w3.org/2002/07/owl#"
+         xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
+  <owl:Class rdf:about="http://example.org/Person">
+    <rdfs:label>Person</rdfs:label>
+  </owl:Class>
+</rdf:RDF>"#;
+        assert_eq!(from_rdf(generic).unwrap_err(), "无法解析");
+        assert_eq!(
+            from_rdf(r#"<owl:Ontology xmlns="http://www.w3.org/2002/07/owl#"/>"#).unwrap_err(),
+            "无法解析"
+        );
+        let object = spec("支付");
+        let emitted = to_rdf(&object);
+        assert_eq!(from_rdf(&emitted).unwrap(), object);
+        let missing = emitted.replace(" evosim:title=\"支付\"", "");
+        assert_eq!(from_rdf(&missing).unwrap_err(), "无法解析");
+        let extra = emitted.replace(
+            "</rdf:RDF>",
+            "<owl:Class rdf:about=\"http://example.org/Person\"/></rdf:RDF>",
+        );
+        assert_eq!(from_rdf(&extra).unwrap_err(), "无法解析");
+        let quoted = spec("a&b\"c<d");
+        assert_eq!(from_rdf(&to_rdf(&quoted)).unwrap(), quoted);
+        let mut bare = spec("支付");
+        bare.source_path = None;
+        bare.integrity_hash = None;
+        assert_eq!(from_rdf(&to_rdf(&bare)).unwrap(), bare);
     }
 
     #[test]

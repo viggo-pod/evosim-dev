@@ -41,6 +41,46 @@ pub fn rebind(
     })
 }
 
+/// Citation bound to a text or code byte span. Offsets are `[start, end)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChunkSpan {
+    pub object_id: String,
+    pub path: String,
+    pub integrity_hash: String,
+    pub kind: String,
+    pub start: u64,
+    pub end: u64,
+}
+
+/// Move a citation span to `new_path` when `new_hash` matches.
+/// The byte range and kind are kept. A different hash is not a rename.
+pub fn rebind_chunk(
+    span: &ChunkSpan,
+    new_path: &str,
+    new_hash: &str,
+) -> Result<ChunkSpan, &'static str> {
+    if span.kind != "text" && span.kind != "code" {
+        return Err("块类型未知");
+    }
+    if span.end < span.start {
+        return Err("结束小于开始");
+    }
+    if span.start == span.end {
+        return Err("空跨度");
+    }
+    if new_hash != span.integrity_hash {
+        return Err("哈希不一致");
+    }
+    Ok(ChunkSpan {
+        object_id: span.object_id.clone(),
+        path: new_path.to_string(),
+        integrity_hash: span.integrity_hash.clone(),
+        kind: span.kind.clone(),
+        start: span.start,
+        end: span.end,
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RagLink {
     pub object_id: String,
@@ -160,6 +200,55 @@ mod tests {
         let original = reference("obj-1", "old/combat.md", "hash-same");
         let error = rebind(&original, "new/combat.md", "hash-other").unwrap_err();
         assert_eq!(error, "哈希不一致");
+    }
+
+    fn span(kind: &str, start: u64, end: u64) -> ChunkSpan {
+        ChunkSpan {
+            object_id: "obj-1".to_string(),
+            path: "old/combat.md".to_string(),
+            integrity_hash: "hash-same".to_string(),
+            kind: kind.to_string(),
+            start,
+            end,
+        }
+    }
+
+    #[test]
+    fn same_hash_chunk_rebind_keeps_text_or_code_span() {
+        let text = span("text", 10, 24);
+        let rebound = rebind_chunk(&text, "new/combat.md", "hash-same").unwrap();
+        assert_eq!(rebound.path, "new/combat.md");
+        assert_eq!(rebound.object_id, text.object_id);
+        assert_eq!(rebound.integrity_hash, text.integrity_hash);
+        assert_eq!(rebound.kind, "text");
+        assert_eq!(rebound.start, text.start);
+        assert_eq!(rebound.end, text.end);
+        assert_ne!(rebound.path, text.path);
+
+        let code = ChunkSpan {
+            path: "old/ctrl.rs".to_string(),
+            kind: "code".to_string(),
+            start: 4,
+            end: 18,
+            ..text
+        };
+        let rebound = rebind_chunk(&code, "src/ctrl.rs", "hash-same").unwrap();
+        assert_eq!(rebound.path, "src/ctrl.rs");
+        assert_eq!(rebound.kind, "code");
+        assert_eq!(rebound.start, 4);
+        assert_eq!(rebound.end, 18);
+        assert_eq!(rebound.object_id, code.object_id);
+        assert_eq!(rebound.integrity_hash, code.integrity_hash);
+    }
+
+    #[test]
+    fn chunk_rebind_rejects_empty_inverted_unknown_kind_and_hash_mismatch() {
+        assert_eq!(rebind_chunk(&span("text", 8, 8), "new/combat.md", "hash-same").unwrap_err(), "空跨度");
+        assert_eq!(rebind_chunk(&span("code", 0, 0), "src/ctrl.rs", "hash-same").unwrap_err(), "空跨度");
+        assert_eq!(rebind_chunk(&span("text", 12, 4), "new/combat.md", "hash-same").unwrap_err(), "结束小于开始");
+        assert_eq!(rebind_chunk(&span("image", 1, 2), "new/combat.md", "hash-same").unwrap_err(), "块类型未知");
+        assert_eq!(rebind_chunk(&span("Text", 1, 2), "new/combat.md", "hash-same").unwrap_err(), "块类型未知");
+        assert_eq!(rebind_chunk(&span("code", 1, 2), "src/ctrl.rs", "hash-other").unwrap_err(), "哈希不一致");
     }
 
     #[test]

@@ -601,7 +601,9 @@ async fn action_impact(Json(body): Json<Value>) -> impl IntoResponse {
         .iter()
         .map(|(from, to, weight)| WeightedEdge { from: from.as_str(), to: to.as_str(), weight: *weight })
         .collect::<Vec<_>>();
-    let hits = impact(&edges, origin)
+    let report = impact(&edges, origin);
+    let hits = report
+        .weights
         .into_iter()
         .map(|(id, score)| json!({"id": id, "score": score}))
         .collect::<Vec<_>>();
@@ -610,10 +612,16 @@ async fn action_impact(Json(body): Json<Value>) -> impl IntoResponse {
 
 async fn action_submit(Json(body): Json<Value>) -> impl IntoResponse {
     let schema_ok = body.get("schemaOk").and_then(Value::as_bool).unwrap_or(false);
-    match submit_steps(schema_ok) {
-        Ok(steps) => (StatusCode::OK, Json(json!({"ok": true, "steps": steps}))).into_response(),
-        Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
+    let submission = submit_steps(schema_ok);
+    if let Some(reason) = submission.error {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response();
     }
+    let steps = submission
+        .executed
+        .iter()
+        .map(|step| step.name)
+        .collect::<Vec<_>>();
+    (StatusCode::OK, Json(json!({"ok": true, "steps": steps}))).into_response()
 }
 
 fn doc_from(value: &Value) -> Option<Doc> {
