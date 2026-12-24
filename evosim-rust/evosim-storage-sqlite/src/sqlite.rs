@@ -1,6 +1,8 @@
 use std::path::Path;
 use std::str::FromStr;
 
+use evosim_auth::{authorize_write, OpAuth, Role, WriteDeny};
+use evosim_content_id::identity_from_bytes;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, Row, SqliteConnection};
 
@@ -163,6 +165,54 @@ impl Store {
             .await
             .map_err(db)?;
         Ok(false)
+    }
+
+    pub async fn bind_file(&mut self, object_id: &str, path: &str, bytes: &[u8]) -> Result<(), SnapshotError> {
+        let identity = identity_from_bytes(path, bytes).map_err(|_| SnapshotError::Database("空文件".to_string()))?;
+        self.set_identity(
+            object_id,
+            &ContentIdentity {
+                kind: identity.kind.as_str().to_string(),
+                byte_size: identity.size as i64,
+                sampled_hash: identity.sampled_hash,
+                integrity_hash: identity.integrity_hash,
+            },
+        )
+        .await
+    }
+
+    pub async fn commit_authorized(
+        &mut self,
+        object_id: &str,
+        revision: i64,
+        grant_id: &str,
+        op: OpAuth,
+        confirmed: bool,
+        at_ms: i64,
+    ) -> Result<(), SnapshotError> {
+        let role_name: Option<String> = sqlx::query_scalar("SELECT role FROM grants WHERE grant_id = ?")
+            .bind(grant_id)
+            .fetch_optional(&mut self.conn)
+            .await
+            .map_err(db)?;
+        let Some(role_name) = role_name else {
+            return self.commit_revision(object_id, revision, grant_id, at_ms).await;
+        };
+        if let Err(deny) = authorize_write(parse_role(&role_name), op, true, confirmed) {
+            self.reject(grant_id, at_ms).await?;
+            return Err(SnapshotError::Database(deny_reason(deny).to_string()));
+        }
+        self.commit_revision(object_id, revision, grant_id, at_ms).await
+    }
+
+    async fn reject(&mut self, grant_id: &str, at_ms: i64) -> Result<(), SnapshotError> {
+        sqlx::query("INSERT INTO audit_events (grant_id, action, accepted, at_ms) VALUES (?, 'commit', 0, ?)")
+            .bind(grant_id)
+            .bind(at_ms)
+            .execute(&mut self.conn)
+            .await
+            .map_err(db)?;
+        Ok(())
     }
 
     pub fn set_blockers(&mut self, active: &[&str]) {
@@ -347,6 +397,26 @@ pub async fn check_snapshot(path: &Path) -> Result<(), SnapshotError> {
     Ok(())
 }
 
+fn parse_role(value: &str) -> Role {
+    match value {
+        "designer" => Role::Designer,
+        "member" => Role::Member,
+        "auditor" => Role::Auditor,
+        "developer" => Role::Developer,
+        "admin" => Role::Admin,
+        _ => Role::Guest,
+    }
+}
+
+fn deny_reason(deny: WriteDeny) -> &'static str {
+    match deny {
+        WriteDeny::AuditFailed => "审计落盘失败，请求被拒绝。",
+        WriteDeny::Role => "当前角色不能写。",
+        WriteDeny::PlanOnly => "仅规划档不允许写入。",
+        WriteDeny::NeedsConfirm => "逐次确认档需要显式确认。",
+    }
+}
+
 fn db(err: impl std::fmt::Display) -> SnapshotError {
     SnapshotError::Database(err.to_string())
 }
@@ -504,6 +574,41 @@ mod tests {
             store.save_run("run:other", "pay", "zzz", "success").await.unwrap_err(),
             SnapshotError::Database("摘要不一致".into())
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn file_bytes_and_role_checks_go_through_the_store() {
+        let path = dest("bind");
+        let mut store = Store::open_file(&path).await.unwrap();
+        store.replace_docs(&[("pay", "支付", "支付网关")]).await.unwrap();
+        assert_eq!(
+            store.bind_file("pay", "gdd/pay.md", b"").await.unwrap_err(),
+            SnapshotError::Database("空文件".into())
+        );
+        store.bind_file("pay", "gdd/pay.md", b"pay").await.unwrap();
+        let stored = store.identity("pay").await.unwrap().unwrap();
+        assert_eq!(stored.kind, "Markdown");
+        assert_eq!(stored.byte_size, 3);
+        assert_eq!(stored.sampled_hash, stored.integrity_hash);
+
+        store.save_grant("guest", "guest", 1, 9).await.unwrap();
+        let denied = store
+            .commit_authorized("pay", 2, "guest", OpAuth::Full, true, 1)
+            .await
+            .unwrap_err();
+        assert_eq!(denied, SnapshotError::Database("当前角色不能写。".into()));
+        store.save_grant("dev", "developer", 1, 9).await.unwrap();
+        store
+            .commit_authorized("pay", 3, "dev", OpAuth::ConfirmEach, false, 2)
+            .await
+            .unwrap_err();
+        store.commit_authorized("pay", 4, "dev", OpAuth::ConfirmEach, true, 3).await.unwrap();
+        let revision: i64 = sqlx::query_scalar("SELECT revision FROM objects WHERE object_id = 'pay'")
+            .fetch_one(&mut store.conn)
+            .await
+            .unwrap();
+        assert_eq!(revision, 4);
         let _ = std::fs::remove_file(&path);
     }
 }

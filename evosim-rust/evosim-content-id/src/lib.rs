@@ -34,6 +34,40 @@ pub enum ContentKind {
     Unknown,
 }
 
+impl ContentKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Document => "Document",
+            Self::Markdown => "Markdown",
+            Self::Code => "Code",
+            Self::Image => "Image",
+            Self::Audio => "Audio",
+            Self::Video => "Video",
+            Self::Archive => "Archive",
+            Self::Pdf => "Pdf",
+            Self::Spreadsheet => "Spreadsheet",
+            Self::Presentation => "Presentation",
+            Self::Font => "Font",
+            Self::Model3d => "Model3d",
+            Self::Database => "Database",
+            Self::Config => "Config",
+            Self::License => "License",
+            Self::Sidecar => "Sidecar",
+            Self::Canvas => "Canvas",
+            Self::Schema => "Schema",
+            Self::Ontology => "Ontology",
+            Self::Memory => "Memory",
+            Self::ModelEntry => "ModelEntry",
+            Self::Log => "Log",
+            Self::Binary => "Binary",
+            Self::Shortcut => "Shortcut",
+            Self::Email => "Email",
+            Self::Contact => "Contact",
+            Self::Unknown => "Unknown",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContentIdentity {
     pub path: String,
