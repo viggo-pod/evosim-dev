@@ -298,6 +298,7 @@ name = "evosim-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "evosim-actions",
  "evosim-auth",
  "evosim-mcp-gateway",
  "evosim-search",

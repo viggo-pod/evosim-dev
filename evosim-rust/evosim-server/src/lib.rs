@@ -6,6 +6,7 @@ use axum::extract::{Json, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Router, response::IntoResponse};
+use evosim_actions::{compile, Step};
 use evosim_auth::OpAuth;
 use evosim_mcp_gateway::{bind_address, GateError};
 use evosim_search::{search, Access, Doc, SearchQuery, SearchStatus};
@@ -33,6 +34,7 @@ pub fn store_router(store: Store) -> Router {
         .route("/db/search", post(db_search))
         .route("/db/file", post(db_file))
         .route("/db/commit", post(db_commit))
+        .route("/db/run", post(db_run))
         .with_state(state)
 }
 
@@ -116,6 +118,41 @@ async fn db_commit(State(state): State<AppState>, Json(body): Json<Value>) -> im
         Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
         Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
     }
+}
+
+async fn db_run(State(state): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
+    let key = body.get("key").and_then(Value::as_str).unwrap_or("");
+    let digest = body.get("digest").and_then(Value::as_str).unwrap_or("");
+    let Some(steps) = body.get("steps").and_then(Value::as_array).map(parse_steps) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "工作流没有步骤"}))).into_response();
+    };
+    if key.is_empty() || digest.is_empty() || steps.is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "工作流没有步骤"}))).into_response();
+    }
+    let order = match compile(&steps) {
+        Ok(order) => order,
+        Err(reason) => return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
+    };
+    let mut store = state.store.lock().await;
+    match store.save_run(&format!("run:{key}"), key, digest, "pending").await {
+        Ok(reused) => (StatusCode::OK, Json(json!({"ok": true, "reused": reused, "order": order}))).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
+    }
+}
+
+fn parse_steps(values: &Vec<Value>) -> Vec<Step> {
+    values
+        .iter()
+        .filter_map(|value| {
+            let id = value.get("id").and_then(Value::as_str)?;
+            let needs = value
+                .get("needs")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default();
+            Some(Step { id: id.to_string(), needs })
+        })
+        .collect()
 }
 
 fn parse_op(value: &str) -> Option<OpAuth> {
@@ -263,6 +300,41 @@ mod tests {
         )
         .await;
         assert!(committed.contains("200"), "{committed}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn a_run_is_compiled_once_and_then_replayed() {
+        let path = std::env::temp_dir().join(format!("evosim-run-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let store = evosim_storage_sqlite::Store::open_file(&path).await.unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, store_router(store)).await;
+        });
+        let body = r#"{"key":"pay","digest":"abc","steps":[{"id":"c","needs":["a"]},{"id":"b","needs":[]},{"id":"a","needs":[]}]}"#;
+        let first = exchange(addr, &post_json("/db/run", body)).await;
+        assert!(first.contains("200"), "{first}");
+        assert!(first.contains("\"reused\":false"));
+        assert!(first.contains("\"order\":[\"a\",\"b\",\"c\"]"));
+        let second = exchange(addr, &post_json("/db/run", body)).await;
+        assert!(second.contains("\"reused\":true"), "{second}");
+        let changed = exchange(
+            addr,
+            &post_json("/db/run", r#"{"key":"pay","digest":"zzz","steps":[{"id":"a","needs":[]}]}"#),
+        )
+        .await;
+        assert!(changed.contains("摘要不一致"), "{changed}");
+        let cycle = exchange(
+            addr,
+            &post_json(
+                "/db/run",
+                r#"{"key":"loop","digest":"abc","steps":[{"id":"a","needs":["b"]},{"id":"b","needs":["a"]}]}"#,
+            ),
+        )
+        .await;
+        assert!(cycle.contains("工作流存在环"), "{cycle}");
         let _ = std::fs::remove_file(&path);
     }
 
