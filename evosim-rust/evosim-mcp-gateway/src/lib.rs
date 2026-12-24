@@ -1,6 +1,6 @@
 //! MCP bind policy and call limits. This crate does not open a socket.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tokio_util::sync::CancellationToken;
 
 pub const HEADER_PREFIX: &str = "x-evosim-";
@@ -103,7 +103,8 @@ impl Bucket {
 
 struct Grant {
     epoch: u64,
-    sessions: u32,
+    sessions: HashSet<u64>,
+    next_session: u64,
     inflight: u32,
     bucket: Bucket,
     bytes: Vec<(u64, u64)>,
@@ -115,7 +116,8 @@ impl Grant {
     fn new(now: u64) -> Self {
         Self {
             epoch: 1,
-            sessions: 0,
+            sessions: HashSet::new(),
+            next_session: 1,
             inflight: 0,
             bucket: Bucket { tokens: BURST, updated_ms: now },
             bytes: Vec::new(),
@@ -145,18 +147,22 @@ impl Gateway {
         self.grants.entry(grant.to_string()).or_insert_with(|| Grant::new(self.now_ms)).epoch = epoch;
     }
 
-    pub fn open_session(&mut self, grant: &str) -> Result<(), GateError> {
+    pub fn open_session(&mut self, grant: &str) -> Result<u64, GateError> {
         let state = self.grants.entry(grant.to_string()).or_insert_with(|| Grant::new(self.now_ms));
-        if state.sessions >= SESSIONS_PER_GRANT {
+        if state.sessions.len() >= SESSIONS_PER_GRANT as usize {
             return Err(GateError::Sessions);
         }
-        state.sessions += 1;
-        Ok(())
+        let id = state.next_session;
+        state.next_session = state.next_session.saturating_add(1);
+        state.sessions.insert(id);
+        Ok(id)
     }
 
-    pub fn close_session(&mut self, grant: &str) {
+    pub fn close_session(&mut self, grant: &str, id: u64) -> bool {
         if let Some(state) = self.grants.get_mut(grant) {
-            state.sessions = state.sessions.saturating_sub(1);
+            state.sessions.remove(&id)
+        } else {
+            false
         }
     }
 
@@ -267,6 +273,23 @@ mod tests {
         assert_eq!(bind_address("127.0.0.1", false), Ok(()));
         assert_eq!(bind_address("[::1]", false), Ok(()));
         assert_eq!(HEADER_PREFIX, "x-evosim-");
+    }
+
+    #[test]
+    fn session_pool_ids_are_distinct_and_close_frees_one_slot() {
+        let mut gate = Gateway::new();
+        let first = gate.open_session("agent").unwrap();
+        let second = gate.open_session("agent").unwrap();
+        assert_ne!(first, second);
+        for _ in 0..2 {
+            gate.open_session("agent").unwrap();
+        }
+        assert_eq!(gate.open_session("agent"), Err(GateError::Sessions));
+        assert!(!gate.close_session("agent", 0));
+        assert_eq!(gate.open_session("agent"), Err(GateError::Sessions));
+        assert!(gate.close_session("agent", first));
+        assert!(gate.open_session("agent").is_ok());
+        assert_eq!(gate.open_session("agent"), Err(GateError::Sessions));
     }
 
     #[test]

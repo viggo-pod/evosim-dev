@@ -41,6 +41,7 @@ pub struct ContentIdentity {
 
 impl Store {
     pub async fn open_file(path: &Path) -> Result<Self, SnapshotError> {
+        reject_symlink_database(path)?;
         if path.exists() {
             return Err(SnapshotError::Database("数据库文件已存在".to_string()));
         }
@@ -55,6 +56,7 @@ impl Store {
     }
 
     pub async fn open_existing(path: &Path) -> Result<Self, SnapshotError> {
+        reject_symlink_database(path)?;
         if !path.exists() {
             return Err(SnapshotError::Database("数据库文件不存在".to_string()));
         }
@@ -903,6 +905,13 @@ pub async fn check_snapshot(path: &Path) -> Result<(), SnapshotError> {
     Ok(())
 }
 
+fn reject_symlink_database(path: &Path) -> Result<(), SnapshotError> {
+    if path.symlink_metadata().is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(SnapshotError::Database("拒绝符号链接数据库".into()));
+    }
+    Ok(())
+}
+
 fn fts_query_ok(query: &str) -> bool {
     query.chars().count() >= 3 && !query.chars().any(|ch| matches!(ch, '"' | '\'' | '*' | ':' | '-' | '(' | ')'))
 }
@@ -1318,5 +1327,24 @@ mod tests {
         assert_eq!(count, 0);
         assert_eq!(store.load_session("missing").await.unwrap(), None);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn rejects_a_symlink_database() {
+        let target = dest("target");
+        std::fs::write(&target, b"not-a-database").unwrap();
+        let link = dest("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert_eq!(
+            Store::open_file(&link).await.unwrap_err(),
+            SnapshotError::Database("拒绝符号链接数据库".into())
+        );
+        assert_eq!(
+            Store::open_existing(&link).await.unwrap_err(),
+            SnapshotError::Database("拒绝符号链接数据库".into())
+        );
+        let _ = std::fs::remove_file(&link);
+        let _ = std::fs::remove_file(&target);
     }
 }

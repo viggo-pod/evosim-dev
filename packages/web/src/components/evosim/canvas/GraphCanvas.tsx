@@ -1,12 +1,14 @@
+import cytoscape from "cytoscape";
 import { Download, Lock, Minus, Plus, Scan, Waypoints } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { orderScene } from "@/components/evosim/canvas/orderLayout";
 import { layoutGraph, VIEW_H, VIEW_W, type NodeBox } from "@/components/evosim/canvas/layout";
 import { NodeGlyph } from "@/components/evosim/face";
-import { layoutEditable, useEvosim } from "@/lib/evosim/store";
+import { toCytoscapeElements, type CytoscapeEdgeInput, type CytoscapeNodeInput } from "@/lib/evosim/engine/cytoscapeView";
 import { pickEngine } from "@/lib/evosim/engine/graphEngine";
 import { layoutLabel, nodeCopy, relLabel, t } from "@/lib/evosim/i18n";
 import { visibleObjects } from "@/lib/evosim/engine/wave3";
+import { layoutEditable, useEvosim } from "@/lib/evosim/store";
 import { LAYOUTS } from "@/lib/evosim/types";
 import type { LayoutId, OntologyObject } from "@/lib/evosim/types";
 
@@ -115,6 +117,24 @@ export function GraphCanvas() {
   const impacted = useMemo(() => new Set(impactIds), [impactIds]);
   const readable = (fit.width / scene.w) * 188 >= 156;
   const editable = layoutEditable(layout);
+  const engine = pickEngine(objects.length);
+  const cyNodes = useMemo<CytoscapeNodeInput[]>(
+    () =>
+      objects.map((object) => {
+        const box = scene.boxes.get(object.objectId);
+        return {
+          id: object.objectId,
+          x: box ? box.x + box.w / 2 : object.x,
+          y: box ? box.y + box.h / 2 : object.y,
+          label: object.title,
+        };
+      }),
+    [objects, scene.boxes],
+  );
+  const cyEdges = useMemo<CytoscapeEdgeInput[]>(
+    () => edges.map((edge) => ({ id: edge.id, source: edge.sourceId, target: edge.targetId })),
+    [edges],
+  );
 
   function exportSvg() {
     const parts = edges.map(
@@ -140,6 +160,9 @@ export function GraphCanvas() {
 
   return (
     <div ref={frameRef} className="canvas-dots relative min-h-0 min-w-0 flex-1 overflow-hidden">
+      {engine === "cytoscape" ? (
+        <CytoscapeCanvas nodes={cyNodes} edges={cyEdges} zoom={zoom} selectedId={selectedId} onSelect={select} />
+      ) : (
       <div
         className="absolute top-1/2 left-1/2"
         style={{
@@ -212,6 +235,7 @@ export function GraphCanvas() {
           );
         })}
       </div>
+      )}
 
       <div className="absolute top-3 left-3 z-10 flex items-center gap-2">
         <label className="flex h-9 items-center gap-2 rounded-xl border border-border bg-surface px-2.5 text-sm shadow-sm">
@@ -232,7 +256,7 @@ export function GraphCanvas() {
         <span className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 text-sm text-muted shadow-sm">
           <Lock className="size-3.5" aria-hidden />
           {editable ? t(locale, "editable") : t(locale, "readonly")}
-          <span className="text-fg">{pickEngine(objects.length) === "svg" ? "SVG" : "Cytoscape"}</span>
+          <span className="text-fg">{engine === "svg" ? "SVG" : "Cytoscape"}</span>
         </span>
       </div>
 
@@ -277,6 +301,82 @@ export function GraphCanvas() {
       </div>
     </div>
   );
+}
+
+const CY_STYLE: cytoscape.StylesheetJson = [
+  {
+    selector: "node",
+    style: {
+      label: "data(label)",
+      "font-size": 11,
+      color: "#1c2434",
+      "text-valign": "center",
+      "text-halign": "center",
+      "background-color": "#2f6bff",
+      width: 24,
+      height: 24,
+    },
+  },
+  {
+    selector: "node:selected",
+    style: {
+      "background-color": "#1d4ed8",
+      "border-width": 3,
+      "border-color": "#93c5fd",
+    },
+  },
+  {
+    selector: "edge",
+    style: {
+      width: 1.4,
+      "line-color": "#c5cad6",
+      "target-arrow-color": "#c5cad6",
+      "target-arrow-shape": "triangle",
+      "curve-style": "bezier",
+    },
+  },
+];
+
+function CytoscapeCanvas({
+  nodes,
+  edges,
+  zoom,
+  selectedId,
+  onSelect,
+}: {
+  nodes: readonly CytoscapeNodeInput[];
+  edges: readonly CytoscapeEdgeInput[];
+  zoom: number;
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+}) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const container = hostRef.current;
+    if (!container || nodes.length === 0) return;
+    const cy = cytoscape({
+      container,
+      elements: toCytoscapeElements(nodes, edges),
+      layout: { name: "preset", fit: false },
+      zoom,
+      selectionType: "single",
+      boxSelectionEnabled: false,
+      style: CY_STYLE,
+    });
+    if (selectedId != null) {
+      const match = cy.getElementById(selectedId);
+      if (match.nonempty() && match.isNode()) match.select();
+    }
+    cy.on("tap", "node", (event) => {
+      onSelect(event.target.id());
+    });
+    return () => {
+      cy.destroy();
+    };
+  }, [edges, nodes, onSelect, selectedId, zoom]);
+
+  return <div ref={hostRef} className="absolute inset-0" data-graph-engine="cytoscape" />;
 }
 
 function MapIcon() {

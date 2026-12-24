@@ -41,6 +41,32 @@ pub enum SnapshotError {
     Database(String),
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MaintenanceLocks {
+    pub backup: bool,
+    pub vacuum: bool,
+    pub reindex: bool,
+    pub migrate: bool,
+}
+
+impl MaintenanceLocks {
+    pub fn held(self) -> Option<&'static str> {
+        if self.backup {
+            return Some("backup");
+        }
+        if self.vacuum {
+            return Some("vacuum");
+        }
+        if self.reindex {
+            return Some("reindex");
+        }
+        if self.migrate {
+            return Some("migrate");
+        }
+        None
+    }
+}
+
 pub fn assert_quiescent(active: &[&str]) -> Result<(), SnapshotError> {
     for blocker in QUIESCENT_BLOCKERS {
         if active.iter().any(|item| *item == blocker) {
@@ -80,7 +106,15 @@ pub fn assert_search_aligned(index: &SearchIndex, integrity_ok: bool) -> Result<
     Ok(())
 }
 
-pub fn vacuum_snapshot(active: &[&str], docs: &[(&str, &str)], integrity_ok: bool) -> Result<SearchIndex, SnapshotError> {
+pub fn vacuum_snapshot(
+    active: &[&str],
+    docs: &[(&str, &str)],
+    integrity_ok: bool,
+    locks: &MaintenanceLocks,
+) -> Result<SearchIndex, SnapshotError> {
+    if let Some(name) = locks.held() {
+        return Err(SnapshotError::Active(name.to_string()));
+    }
     assert_quiescent(active)?;
     let index = reindex_search(docs);
     assert_search_aligned(&index, integrity_ok)?;
@@ -100,12 +134,27 @@ mod tests {
     #[test]
     fn aligns_both_tables_and_rejects_a_drifted_rowid() {
         let docs = [("pay", "支付"), ("order", "订单")];
-        let index = vacuum_snapshot(&[], &docs, true).unwrap();
+        let index = vacuum_snapshot(&[], &docs, true, &MaintenanceLocks::default()).unwrap();
         assert_eq!(index.unicode61[0].id, "order");
         assert_eq!(index.unicode61[0].rowid, 1);
         let mut drifted = index.clone();
         drifted.trigram[0].rowid = 9;
         assert!(matches!(assert_search_aligned(&drifted, true), Err(SnapshotError::Misaligned { .. })));
-        assert_eq!(vacuum_snapshot(&[], &docs, false), Err(SnapshotError::Integrity));
+        assert_eq!(vacuum_snapshot(&[], &docs, false, &MaintenanceLocks::default()), Err(SnapshotError::Integrity));
+    }
+
+    #[test]
+    fn vacuum_lock_held_returns_active_without_an_index_and_clear_locks_still_snapshot() {
+        let docs = [("pay", "支付")];
+        let held = MaintenanceLocks { vacuum: true, ..MaintenanceLocks::default() };
+        assert_eq!(
+            vacuum_snapshot(&[], &docs, true, &held),
+            Err(SnapshotError::Active("vacuum".into()))
+        );
+        let clear = MaintenanceLocks { backup: false, vacuum: false, reindex: false, migrate: false };
+        let index = vacuum_snapshot(&[], &docs, true, &clear).unwrap();
+        assert_eq!(index.unicode61.len(), 1);
+        assert_eq!(index.unicode61[0].id, "pay");
+        assert_eq!(index.trigram[0].id, "pay");
     }
 }

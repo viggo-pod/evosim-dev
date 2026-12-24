@@ -7,6 +7,7 @@
     "@tagspaces/tagspaces-common": "4.8.9",
     "@tagspaces/tagspaces-search": "4.9.3",
     "@xyflow/react": "^13.1.0",
+    "cytoscape": "^3.35.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
