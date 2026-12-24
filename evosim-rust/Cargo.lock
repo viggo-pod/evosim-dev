@@ -282,11 +282,19 @@ name = "evosim-fs-guard"
 version = "0.1.0"
 
 [[package]]
+name = "evosim-grounding"
+version = "0.1.0"
+
+[[package]]
 name = "evosim-judge"
 version = "0.1.0"
 
 [[package]]
 name = "evosim-mcp-gateway"
+version = "0.1.0"
+
+[[package]]
+name = "evosim-ontology"
 version = "0.1.0"
 
 [[package]]
@@ -300,7 +308,9 @@ dependencies = [
  "axum",
  "evosim-actions",
  "evosim-auth",
+ "evosim-grounding",
  "evosim-mcp-gateway",
+ "evosim-ontology",
  "evosim-search",
  "evosim-storage-sqlite",
  "serde_json",

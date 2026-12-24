@@ -8,7 +8,9 @@ use axum::routing::{get, post};
 use axum::{Router, response::IntoResponse};
 use evosim_actions::{compile, Step};
 use evosim_auth::OpAuth;
+use evosim_grounding::associate;
 use evosim_mcp_gateway::{bind_address, GateError};
+use evosim_ontology::{to_rdf, upgrade_node_index, validate, OntologyObject, SchemaRegistry};
 use evosim_search::{rrf_order, search, Access, Doc, SearchQuery, SearchStatus};
 use evosim_storage_sqlite::{SnapshotError, Store};
 use serde_json::{json, Value};
@@ -18,6 +20,7 @@ pub fn router() -> Router {
         .route("/health", get(health))
         .route("/search", post(search_docs))
         .route("/bind", post(check_bind))
+        .merge(wave1_router())
 }
 
 #[derive(Clone)]
@@ -44,6 +47,16 @@ pub fn store_router(store: Store) -> Router {
         .route("/db/vector", post(db_vector))
         .route("/db/vector/search", post(db_vector_search))
         .with_state(state)
+        .merge(wave1_router())
+}
+
+/// Ontology upgrade/validate/RDF and RAG association. No database.
+pub fn wave1_router() -> Router {
+    Router::new()
+        .route("/ontology/upgrade", post(ontology_upgrade))
+        .route("/ontology/validate", post(ontology_validate))
+        .route("/ontology/rdf", post(ontology_rdf))
+        .route("/rag", post(rag_associate))
 }
 
 pub fn listen_allowed(bind: &str, tls: bool) -> Result<(), GateError> {
@@ -314,6 +327,124 @@ fn error_text(error: SnapshotError) -> String {
     }
 }
 
+fn ontology_object(body: &Value) -> OntologyObject {
+    let mut properties = Vec::new();
+    if let Some(status) = body.get("status").and_then(Value::as_str) {
+        properties.push(("status".to_string(), status.to_string()));
+    }
+    OntologyObject {
+        id: text_field(body, "id"),
+        object_type: text_field(body, "objectType"),
+        domain: text_field(body, "domain"),
+        title: text_field(body, "title"),
+        properties,
+        relations: Vec::new(),
+        source_path: body.get("sourcePath").and_then(Value::as_str).map(str::to_string),
+        integrity_hash: body.get("integrityHash").and_then(Value::as_str).map(str::to_string),
+        access: body.get("access").and_then(Value::as_str).unwrap_or("member").to_string(),
+    }
+}
+
+fn text_field(body: &Value, key: &str) -> String {
+    body.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn ontology_edges(body: &Value) -> Vec<(String, String, String)> {
+    body.get("relations")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let values = item.as_array()?;
+                    if values.len() < 3 {
+                        return None;
+                    }
+                    Some((
+                        values[0].as_str()?.to_string(),
+                        values[1].as_str()?.to_string(),
+                        values[2].as_str()?.to_string(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+async fn ontology_upgrade(Json(body): Json<Value>) -> impl IntoResponse {
+    let raw = body.get("json").and_then(Value::as_str).unwrap_or("");
+    match upgrade_node_index(raw) {
+        Ok(object) => (
+            StatusCode::OK,
+            Json(json!({"ok": true, "id": object.id, "objectType": object.object_type})),
+        )
+            .into_response(),
+        Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
+    }
+}
+
+async fn ontology_validate(Json(body): Json<Value>) -> impl IntoResponse {
+    let object = ontology_object(&body);
+    let registry = SchemaRegistry::standard();
+    match validate(&registry, &object, &ontology_edges(&body)) {
+        Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
+        Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
+    }
+}
+
+async fn ontology_rdf(Json(body): Json<Value>) -> impl IntoResponse {
+    let object = ontology_object(&body);
+    let rdf = to_rdf(&object);
+    (StatusCode::OK, Json(json!({"ok": true, "rdf": rdf}))).into_response()
+}
+
+async fn rag_associate(Json(body): Json<Value>) -> impl IntoResponse {
+    let terms_owned = body
+        .get("terms")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let objects_owned = body
+        .get("objects")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let id = item.get("id").and_then(Value::as_str)?.to_string();
+                    let synonyms = item
+                        .get("synonyms")
+                        .and_then(Value::as_array)
+                        .map(|synonyms| synonyms.iter().filter_map(|item| item.as_str().map(str::to_string)).collect::<Vec<_>>())
+                        .unwrap_or_default();
+                    Some((id, synonyms))
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let term_refs = terms_owned.iter().map(String::as_str).collect::<Vec<_>>();
+    let synonym_refs = objects_owned
+        .iter()
+        .map(|(_, synonyms)| synonyms.iter().map(String::as_str).collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let object_refs = objects_owned
+        .iter()
+        .zip(synonym_refs.iter())
+        .map(|((id, _), synonyms)| (id.as_str(), synonyms.as_slice()))
+        .collect::<Vec<_>>();
+    let trace = associate(&term_refs, &object_refs);
+    let links = trace
+        .links
+        .iter()
+        .map(|link| json!({"objectId": link.object_id, "term": link.term}))
+        .collect::<Vec<_>>();
+    (
+        StatusCode::OK,
+        Json(json!({"ok": true, "empty": trace.empty, "message": trace.message, "links": links})),
+    )
+        .into_response()
+}
+
 fn doc_from(value: &Value) -> Option<Doc> {
     Some(Doc {
         id: value.get("id").and_then(Value::as_str)?.to_string(),
@@ -505,6 +636,72 @@ mod tests {
         let resumed = exchange(addr, &post_json("/db/run/resume", r#"{"key":"pay"}"#)).await;
         assert!(resumed.contains("\"ran\":[\"b\",\"c\"]"), "{resumed}");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn wave1_loopback_validates_rdf_and_rag() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, wave1_router()).await;
+        });
+
+        let missing = exchange(
+            addr,
+            &post_json(
+                "/ontology/validate",
+                r#"{"id":"pay","objectType":"Document","domain":"document"}"#,
+            ),
+        )
+        .await;
+        assert!(missing.contains("400"), "{missing}");
+        assert!(missing.contains("缺少必填字段"), "{missing}");
+
+        let nope = exchange(
+            addr,
+            &post_json(
+                "/ontology/validate",
+                r#"{"id":"pay","objectType":"Document","domain":"document","title":"结算规范","status":"nope"}"#,
+            ),
+        )
+        .await;
+        assert!(nope.contains("400"), "{nope}");
+        assert!(nope.contains("枚举值非法"), "{nope}");
+
+        let rdf = exchange(
+            addr,
+            &post_json(
+                "/ontology/rdf",
+                r#"{"id":"pay","objectType":"Document","domain":"document","title":"结算规范"}"#,
+            ),
+        )
+        .await;
+        assert!(rdf.contains("200"), "{rdf}");
+        assert!(rdf.contains("结算规范"), "{rdf}");
+
+        let hit = exchange(
+            addr,
+            &post_json(
+                "/rag",
+                r#"{"terms":["结算"],"objects":[{"id":"pay","synonyms":["支付"]}]}"#,
+            ),
+        )
+        .await;
+        assert!(hit.contains("200"), "{hit}");
+        assert!(hit.contains("\"empty\":false"), "{hit}");
+        assert!(hit.contains("\"objectId\":\"pay\""), "{hit}");
+        assert!(hit.contains("\"term\":\"结算\""), "{hit}");
+
+        let empty = exchange(
+            addr,
+            &post_json(
+                "/rag",
+                r#"{"terms":["航线"],"objects":[{"id":"pay","synonyms":["支付"]}]}"#,
+            ),
+        )
+        .await;
+        assert!(empty.contains("\"empty\":true"), "{empty}");
+        assert!(empty.contains("无关联"), "{empty}");
     }
 
     fn post_json(path: &str, body: &str) -> String {

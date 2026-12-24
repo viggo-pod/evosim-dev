@@ -12,6 +12,8 @@ members = [
     "evosim-actions",
     "evosim-judge",
     "evosim-server",
+    "evosim-grounding",
+    "evosim-ontology",
 ]
 
 [workspace.package]

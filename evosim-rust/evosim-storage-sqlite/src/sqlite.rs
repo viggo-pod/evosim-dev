@@ -599,6 +599,96 @@ impl Store {
             .map_err(db)?;
         check_snapshot(dest).await
     }
+
+    pub async fn save_ontology(
+        &mut self,
+        object_id: &str,
+        object_type: &str,
+        domain: &str,
+        title: &str,
+        properties_json: &str,
+        source_path: Option<&str>,
+        integrity_hash: Option<&str>,
+        access: &str,
+    ) -> Result<(), SnapshotError> {
+        sqlx::query(
+            "INSERT INTO ontology_objects (
+                object_id, object_type, domain, title, properties_json, source_path, integrity_hash, access
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(object_id) DO UPDATE SET
+                object_type = excluded.object_type,
+                domain = excluded.domain,
+                title = excluded.title,
+                properties_json = excluded.properties_json,
+                source_path = excluded.source_path,
+                integrity_hash = excluded.integrity_hash,
+                access = excluded.access",
+        )
+        .bind(object_id)
+        .bind(object_type)
+        .bind(domain)
+        .bind(title)
+        .bind(properties_json)
+        .bind(source_path)
+        .bind(integrity_hash)
+        .bind(access)
+        .execute(&mut self.conn)
+        .await
+        .map_err(db)?;
+        Ok(())
+    }
+
+    pub async fn link_ontology(&mut self, from_id: &str, kind: &str, to_id: &str) -> Result<(), SnapshotError> {
+        const KINDS: &[&str] = &[
+            "related",
+            "depends-on",
+            "implements",
+            "cites",
+            "part-of",
+            "derived-from",
+            "same-as",
+            "contradicts",
+            "supports",
+            "supersedes",
+        ];
+        if !KINDS.contains(&kind) {
+            return Err(SnapshotError::Database("关系类型不存在".to_string()));
+        }
+        sqlx::query(
+            "INSERT INTO relations (from_id, to_id, kind) VALUES (?, ?, ?)
+             ON CONFLICT(from_id, to_id) DO UPDATE SET kind = excluded.kind",
+        )
+        .bind(from_id)
+        .bind(to_id)
+        .bind(kind)
+        .execute(&mut self.conn)
+        .await
+        .map_err(db)?;
+        Ok(())
+    }
+
+    pub async fn rebind_ontology(&mut self, object_id: &str, new_path: &str, new_hash: &str) -> Result<(), SnapshotError> {
+        let row = sqlx::query("SELECT integrity_hash FROM ontology_objects WHERE object_id = ?")
+            .bind(object_id)
+            .fetch_optional(&mut self.conn)
+            .await
+            .map_err(db)?;
+        let Some(row) = row else {
+            return Err(SnapshotError::Database("对象不存在".to_string()));
+        };
+        let stored_hash: Option<String> = row.try_get(0).map_err(db)?;
+        if stored_hash.as_deref().is_some_and(|stored| stored != new_hash) {
+            return Err(SnapshotError::Database("哈希不一致".to_string()));
+        }
+        sqlx::query("UPDATE ontology_objects SET source_path = ?, integrity_hash = ? WHERE object_id = ?")
+            .bind(new_path)
+            .bind(new_hash)
+            .bind(object_id)
+            .execute(&mut self.conn)
+            .await
+            .map_err(db)?;
+        Ok(())
+    }
 }
 
 const MIGRATION_1: [&str; 3] = [
@@ -686,7 +776,21 @@ const MIGRATION_9: [&str; 1] = [
     "CREATE TABLE vectors (object_id TEXT PRIMARY KEY, values_json TEXT NOT NULL)",
 ];
 
-const MIGRATIONS: [&'static [&'static str]; 9] = [
+const MIGRATION_10: [&str; 2] = [
+    "CREATE TABLE ontology_objects (
+        object_id TEXT PRIMARY KEY,
+        object_type TEXT NOT NULL,
+        domain TEXT NOT NULL,
+        title TEXT NOT NULL,
+        properties_json TEXT NOT NULL,
+        source_path TEXT,
+        integrity_hash TEXT,
+        access TEXT NOT NULL
+    )",
+    "ALTER TABLE relations ADD COLUMN kind TEXT NOT NULL DEFAULT 'related'",
+];
+
+const MIGRATIONS: [&'static [&'static str]; 10] = [
     &MIGRATION_1,
     &MIGRATION_2,
     &MIGRATION_3,
@@ -696,6 +800,7 @@ const MIGRATIONS: [&'static [&'static str]; 9] = [
     &MIGRATION_7,
     &MIGRATION_8,
     &MIGRATION_9,
+    &MIGRATION_10,
 ];
 
 async fn migrate(conn: &mut SqliteConnection) -> Result<(), SnapshotError> {
@@ -879,10 +984,10 @@ mod tests {
     async fn migrations_apply_once_and_reject_a_newer_database() {
         let path = dest("mig");
         let mut store = Store::open_file(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 9);
+        assert_eq!(store.schema_version().await.unwrap(), 10);
         drop(store);
         let mut again = Store::open_existing(&path).await.unwrap();
-        assert_eq!(again.schema_version().await.unwrap(), 9);
+        assert_eq!(again.schema_version().await.unwrap(), 10);
         drop(again);
         let options = SqliteConnectOptions::from_str(&format!("sqlite:{}", path.display())).unwrap();
         let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
@@ -923,7 +1028,7 @@ mod tests {
         drop(conn);
 
         let mut store = Store::open_existing(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 9);
+        assert_eq!(store.schema_version().await.unwrap(), 10);
         let row: (String, i64, String) = sqlx::query_as("SELECT title, revision, kind FROM objects WHERE object_id = 'pay'")
             .fetch_one(&mut store.conn)
             .await
@@ -1103,6 +1208,49 @@ mod tests {
         );
         let still = store.search_vectors(&[1.0, 0.0], 1).await.unwrap();
         assert_eq!(still[0].0, "pay");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn ontology_objects_link_and_rebind_only_when_the_hash_matches() {
+        let path = dest("onto");
+        let mut store = Store::open_file(&path).await.unwrap();
+        assert_eq!(store.schema_version().await.unwrap(), 10);
+        store
+            .save_ontology("pay", "spec", "document", "支付", "{}", Some("gdd/pay.md"), Some("abc"), "read")
+            .await
+            .unwrap();
+        store
+            .save_ontology("order", "spec", "document", "订单", "{}", Some("gdd/order.md"), Some("def"), "read")
+            .await
+            .unwrap();
+        store.link_ontology("pay", "depends-on", "order").await.unwrap();
+        let kind: String = sqlx::query_scalar("SELECT kind FROM relations WHERE from_id = 'pay' AND to_id = 'order'")
+            .fetch_one(&mut store.conn)
+            .await
+            .unwrap();
+        assert_eq!(kind, "depends-on");
+
+        store.rebind_ontology("pay", "gdd/pay-v2.md", "abc").await.unwrap();
+        let moved: String = sqlx::query_scalar("SELECT source_path FROM ontology_objects WHERE object_id = 'pay'")
+            .fetch_one(&mut store.conn)
+            .await
+            .unwrap();
+        assert_eq!(moved, "gdd/pay-v2.md");
+
+        assert_eq!(
+            store.rebind_ontology("pay", "gdd/pay-v3.md", "zzz").await.unwrap_err(),
+            SnapshotError::Database("哈希不一致".into())
+        );
+        let stayed: String = sqlx::query_scalar("SELECT source_path FROM ontology_objects WHERE object_id = 'pay'")
+            .fetch_one(&mut store.conn)
+            .await
+            .unwrap();
+        assert_eq!(stayed, "gdd/pay-v2.md");
+        assert_eq!(
+            store.link_ontology("pay", "owns", "order").await.unwrap_err(),
+            SnapshotError::Database("关系类型不存在".into())
+        );
         let _ = std::fs::remove_file(&path);
     }
 }

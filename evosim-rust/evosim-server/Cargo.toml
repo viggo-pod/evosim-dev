@@ -11,6 +11,8 @@ axum = { workspace = true }
 evosim-actions = { path = "../evosim-actions" }
 evosim-auth = { path = "../evosim-auth" }
 evosim-mcp-gateway = { path = "../evosim-mcp-gateway" }
+evosim-ontology = { path = "../evosim-ontology" }
+evosim-grounding = { path = "../evosim-grounding" }
 evosim-search = { path = "../evosim-search" }
 evosim-storage-sqlite = { path = "../evosim-storage-sqlite" }
 serde_json = { workspace = true }
