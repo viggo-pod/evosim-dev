@@ -411,6 +411,13 @@ fn fuse(rankings: &[Vec<String>]) -> std::collections::BTreeMap<String, f64> {
     scores
 }
 
+pub fn rrf_order(rankings: &[Vec<String>]) -> Vec<(String, f64)> {
+    let fused = fuse(rankings);
+    let mut ordered: Vec<(String, f64)> = fused.into_iter().collect();
+    ordered.sort_by(|left, right| right.1.total_cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    ordered
+}
+
 fn eq_fold(left: &str, right: &str) -> bool {
     left.eq_ignore_ascii_case(right) || left.to_lowercase() == right.to_lowercase()
 }
@@ -493,6 +500,13 @@ mod tests {
         let result = search(&docs, &query);
         assert_eq!(result.total, 1);
         assert_eq!(result.hits[0].id, "c");
+    }
+
+    #[test]
+    fn an_id_in_both_rankings_outranks_the_vector_leader() {
+        let order = rrf_order(&[vec!["pay".into()], vec!["order".into(), "pay".into()]]);
+        assert_eq!(order[0].0, "pay");
+        assert!(order[0].1 > order[1].1);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use axum::{Router, response::IntoResponse};
 use evosim_actions::{compile, Step};
 use evosim_auth::OpAuth;
 use evosim_mcp_gateway::{bind_address, GateError};
-use evosim_search::{search, Access, Doc, SearchQuery, SearchStatus};
+use evosim_search::{rrf_order, search, Access, Doc, SearchQuery, SearchStatus};
 use evosim_storage_sqlite::{SnapshotError, Store};
 use serde_json::{json, Value};
 
@@ -32,6 +32,7 @@ pub fn store_router(store: Store) -> Router {
         .route("/search", post(search_docs))
         .route("/bind", post(check_bind))
         .route("/db/search", post(db_search))
+        .route("/db/search/hybrid", post(db_hybrid))
         .route("/db/file", post(db_file))
         .route("/db/commit", post(db_commit))
         .route("/db/run", post(db_run))
@@ -98,6 +99,40 @@ async fn db_search(State(state): State<AppState>, Json(body): Json<Value>) -> im
         }
         Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
     }
+}
+
+async fn db_hybrid(State(state): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
+    let text = body.get("text").and_then(Value::as_str).unwrap_or("").trim();
+    let k = body.get("k").and_then(Value::as_u64).unwrap_or(5) as usize;
+    if k == 0 {
+        return (StatusCode::OK, Json(json!({"ok": true, "hits": []}))).into_response();
+    }
+    let mut store = state.store.lock().await;
+    let mut rankings = Vec::new();
+    if !text.is_empty() {
+        match store.search_text(text).await {
+            Ok(hits) => rankings.push(hits.into_iter().map(|hit| hit.id).collect()),
+            Err(error) => {
+                return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response();
+            }
+        }
+    }
+    if let Some(values) = body.get("values").and_then(numbers) {
+        if !values.is_empty() {
+            match store.search_vectors(&values, k.max(10)).await {
+                Ok(hits) => rankings.push(hits.into_iter().map(|(id, _)| id).collect()),
+                Err(error) => {
+                    return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response();
+                }
+            }
+        }
+    }
+    let hits = rrf_order(&rankings)
+        .into_iter()
+        .take(k)
+        .map(|(id, score)| json!({"id": id, "score": score}))
+        .collect::<Vec<_>>();
+    (StatusCode::OK, Json(json!({"ok": true, "hits": hits}))).into_response()
 }
 
 async fn db_file(State(state): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
@@ -423,6 +458,13 @@ mod tests {
         let nearest = exchange(addr, &post_json("/db/vector/search", r#"{"values":[1,0],"k":1}"#)).await;
         assert!(nearest.contains("\"id\":\"pay\""), "{nearest}");
         assert!(!nearest.contains("\"id\":\"order\""));
+        let hybrid = exchange(
+            addr,
+            &post_json("/db/search/hybrid", r#"{"text":"支付网","values":[0,1],"k":1}"#),
+        )
+        .await;
+        assert!(hybrid.contains("\"id\":\"pay\""), "{hybrid}");
+        assert!(!hybrid.contains("\"id\":\"order\""));
         let _ = std::fs::remove_file(&path);
     }
 
