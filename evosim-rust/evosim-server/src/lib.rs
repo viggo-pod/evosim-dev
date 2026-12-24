@@ -40,6 +40,8 @@ pub fn store_router(store: Store) -> Router {
         .route("/db/subject", post(db_subject))
         .route("/db/judge", post(db_judge))
         .route("/db/judge/pair", post(db_pair))
+        .route("/db/vector", post(db_vector))
+        .route("/db/vector/search", post(db_vector_search))
         .with_state(state)
 }
 
@@ -207,6 +209,37 @@ async fn db_pair(State(state): State<AppState>, Json(body): Json<Value>) -> impl
             })),
         )
             .into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
+    }
+}
+
+fn numbers(value: &Value) -> Option<Vec<f32>> {
+    value.as_array().map(|items| items.iter().filter_map(Value::as_f64).map(|item| item as f32).collect())
+}
+
+async fn db_vector(State(state): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    let Some(values) = body.get("values").and_then(numbers) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "向量不能是空的"}))).into_response();
+    };
+    let mut store = state.store.lock().await;
+    match store.upsert_vector(id, &values).await {
+        Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
+    }
+}
+
+async fn db_vector_search(State(state): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
+    let Some(values) = body.get("values").and_then(numbers) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "向量不能是空的"}))).into_response();
+    };
+    let k = body.get("k").and_then(Value::as_u64).unwrap_or(5) as usize;
+    let mut store = state.store.lock().await;
+    match store.search_vectors(&values, k).await {
+        Ok(hits) => {
+            let hits = hits.into_iter().map(|(id, score)| json!({"id": id, "score": score})).collect::<Vec<_>>();
+            (StatusCode::OK, Json(json!({"ok": true, "hits": hits}))).into_response()
+        }
         Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
     }
 }
@@ -384,6 +417,12 @@ mod tests {
         assert!(judged.contains("\"verdict\":\"warning\""), "{judged}");
         let paired = exchange(addr, &post_json("/db/judge/pair", r#"{"left":"pay","right":"order"}"#)).await;
         assert!(paired.contains("\"winner\":\"pay\""), "{paired}");
+        let saved = exchange(addr, &post_json("/db/vector", r#"{"id":"pay","values":[1,0]}"#)).await;
+        assert!(saved.contains("200"), "{saved}");
+        let _ = exchange(addr, &post_json("/db/vector", r#"{"id":"order","values":[0,1]}"#)).await;
+        let nearest = exchange(addr, &post_json("/db/vector/search", r#"{"values":[1,0],"k":1}"#)).await;
+        assert!(nearest.contains("\"id\":\"pay\""), "{nearest}");
+        assert!(!nearest.contains("\"id\":\"order\""));
         let _ = std::fs::remove_file(&path);
     }
 

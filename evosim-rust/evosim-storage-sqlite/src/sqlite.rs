@@ -5,6 +5,7 @@ use evosim_auth::{authorize_write, OpAuth, Role, WriteDeny};
 use evosim_content_id::identity_from_bytes;
 use evosim_fs_guard::protection_reason;
 use evosim_judge::{judge_t1, judge_t3, Subject, Verdict};
+use evosim_vector_index::{IndexError, MemoryIndex};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, Row, SqliteConnection};
 
@@ -400,6 +401,51 @@ impl Store {
         })
     }
 
+    pub async fn upsert_vector(&mut self, object_id: &str, vector: &[f32]) -> Result<(), SnapshotError> {
+        let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM objects WHERE object_id = ?")
+            .bind(object_id)
+            .fetch_one(&mut self.conn)
+            .await
+            .map_err(db)?;
+        if exists != 1 {
+            return Err(SnapshotError::Database("对象不存在".to_string()));
+        }
+        let mut index = self.load_index().await?;
+        index.upsert(object_id, vector).map_err(index_reason)?;
+        let encoded = serde_json::to_string(vector).map_err(|_| SnapshotError::Database("向量损坏".to_string()))?;
+        sqlx::query(
+            "INSERT INTO vectors (object_id, values_json) VALUES (?, ?)
+             ON CONFLICT(object_id) DO UPDATE SET values_json = excluded.values_json",
+        )
+        .bind(object_id)
+        .bind(encoded)
+        .execute(&mut self.conn)
+        .await
+        .map_err(db)?;
+        Ok(())
+    }
+
+    pub async fn search_vectors(&mut self, query: &[f32], k: usize) -> Result<Vec<(String, f32)>, SnapshotError> {
+        let index = self.load_index().await?;
+        let hits = index.search(query, k).map_err(index_reason)?;
+        Ok(hits.into_iter().map(|hit| (hit.id, hit.score)).collect())
+    }
+
+    async fn load_index(&mut self) -> Result<MemoryIndex, SnapshotError> {
+        let rows = sqlx::query("SELECT object_id, values_json FROM vectors ORDER BY object_id")
+            .fetch_all(&mut self.conn)
+            .await
+            .map_err(db)?;
+        let mut index = MemoryIndex::new();
+        for row in rows {
+            let id: String = row.try_get(0).map_err(db)?;
+            let raw: String = row.try_get(1).map_err(db)?;
+            let values: Vec<f32> = serde_json::from_str(&raw).map_err(|_| SnapshotError::Database("向量损坏".to_string()))?;
+            index.upsert(&id, &values).map_err(index_reason)?;
+        }
+        Ok(index)
+    }
+
     async fn subjects(&mut self) -> Result<Vec<Subject>, SnapshotError> {
         let rows = sqlx::query("SELECT object_id, title, summary, source FROM objects ORDER BY object_id")
             .fetch_all(&mut self.conn)
@@ -636,7 +682,11 @@ const MIGRATION_7: [&str; 4] = [
 
 const MIGRATION_8: [&str; 1] = ["ALTER TABLE judgments ADD COLUMN winner_id TEXT"];
 
-const MIGRATIONS: [&'static [&'static str]; 8] = [
+const MIGRATION_9: [&str; 1] = [
+    "CREATE TABLE vectors (object_id TEXT PRIMARY KEY, values_json TEXT NOT NULL)",
+];
+
+const MIGRATIONS: [&'static [&'static str]; 9] = [
     &MIGRATION_1,
     &MIGRATION_2,
     &MIGRATION_3,
@@ -645,6 +695,7 @@ const MIGRATIONS: [&'static [&'static str]; 8] = [
     &MIGRATION_6,
     &MIGRATION_7,
     &MIGRATION_8,
+    &MIGRATION_9,
 ];
 
 async fn migrate(conn: &mut SqliteConnection) -> Result<(), SnapshotError> {
@@ -773,6 +824,13 @@ fn deny_reason(deny: WriteDeny) -> &'static str {
     }
 }
 
+fn index_reason(error: IndexError) -> SnapshotError {
+    match error {
+        IndexError::Empty => SnapshotError::Database("向量不能是空的".to_string()),
+        IndexError::Dimension { .. } => SnapshotError::Database("向量维度不一致".to_string()),
+    }
+}
+
 fn db(err: impl std::fmt::Display) -> SnapshotError {
     SnapshotError::Database(err.to_string())
 }
@@ -821,10 +879,10 @@ mod tests {
     async fn migrations_apply_once_and_reject_a_newer_database() {
         let path = dest("mig");
         let mut store = Store::open_file(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 8);
+        assert_eq!(store.schema_version().await.unwrap(), 9);
         drop(store);
         let mut again = Store::open_existing(&path).await.unwrap();
-        assert_eq!(again.schema_version().await.unwrap(), 8);
+        assert_eq!(again.schema_version().await.unwrap(), 9);
         drop(again);
         let options = SqliteConnectOptions::from_str(&format!("sqlite:{}", path.display())).unwrap();
         let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
@@ -865,7 +923,7 @@ mod tests {
         drop(conn);
 
         let mut store = Store::open_existing(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 8);
+        assert_eq!(store.schema_version().await.unwrap(), 9);
         let row: (String, i64, String) = sqlx::query_as("SELECT title, revision, kind FROM objects WHERE object_id = 'pay'")
             .fetch_one(&mut store.conn)
             .await
@@ -1026,6 +1084,25 @@ mod tests {
             store.judge_pair("pay", "pay").await.unwrap_err(),
             SnapshotError::Database("不能和自己比".into())
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn stored_vectors_search_by_cosine() {
+        let path = dest("vector");
+        let mut store = Store::open_file(&path).await.unwrap();
+        store.replace_docs(&[("pay", "支付", "支付"), ("order", "订单", "订单")]).await.unwrap();
+        store.upsert_vector("pay", &[1.0, 0.0]).await.unwrap();
+        store.upsert_vector("order", &[0.0, 1.0]).await.unwrap();
+        let hits = store.search_vectors(&[1.0, 0.0], 1).await.unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].0, "pay");
+        assert_eq!(
+            store.upsert_vector("pay", &[1.0]).await.unwrap_err(),
+            SnapshotError::Database("向量维度不一致".into())
+        );
+        let still = store.search_vectors(&[1.0, 0.0], 1).await.unwrap();
+        assert_eq!(still[0].0, "pay");
         let _ = std::fs::remove_file(&path);
     }
 }

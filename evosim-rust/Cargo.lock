@@ -315,6 +315,8 @@ dependencies = [
  "evosim-content-id",
  "evosim-fs-guard",
  "evosim-judge",
+ "evosim-vector-index",
+ "serde_json",
  "sqlx",
  "tokio",
 ]
