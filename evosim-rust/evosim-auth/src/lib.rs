@@ -1,5 +1,7 @@
 //! Role clearance and fail-closed writes. No cache.
 
+use std::collections::BTreeMap;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     Guest,
@@ -73,6 +75,83 @@ pub fn authorize_write(role: Role, op: OpAuth, audit_ok: bool, confirmed: bool) 
     Ok(())
 }
 
+pub struct Epoch {
+    pub current: u64,
+}
+
+impl Epoch {
+    pub fn new(current: u64) -> Self {
+        Self { current }
+    }
+
+    pub fn retire(&mut self) {
+        self.current += 1;
+    }
+
+    pub fn fence(&self, grant_epoch: u64) -> Result<(), &'static str> {
+        if grant_epoch != self.current {
+            Err("纪元已退役")
+        } else {
+            Ok(())
+        }
+    }
+}
+
+pub const RETENTION_ROWS: usize = 1_000_000;
+pub const RETENTION_DAYS: i64 = 30;
+
+struct AuditRow {
+    count: u64,
+    // First message recorded for this minute. Later calls only bump `count`.
+    #[allow(dead_code)]
+    message: String,
+}
+
+/// Minute → tally, kept in ascending minute order. One row per minute.
+pub struct AuditLog {
+    rows: BTreeMap<i64, AuditRow>,
+}
+
+impl AuditLog {
+    pub fn new() -> Self {
+        Self {
+            rows: BTreeMap::new(),
+        }
+    }
+
+    pub fn record(&mut self, minute: i64, message: &str) {
+        if let Some(row) = self.rows.get_mut(&minute) {
+            row.count += 1;
+        } else {
+            self.rows.insert(
+                minute,
+                AuditRow {
+                    count: 1,
+                    message: message.to_owned(),
+                },
+            );
+        }
+    }
+
+    pub fn minute_count(&self, minute: i64) -> u64 {
+        self.rows.get(&minute).map(|row| row.count).unwrap_or(0)
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn trim(&mut self, today: i64, max_rows: usize, retention_days: i64) {
+        let oldest_kept_day = today - retention_days;
+        self.rows
+            .retain(|&minute, _| minute / 1440 >= oldest_kept_day);
+        while self.rows.len() > max_rows {
+            let oldest = self.rows.keys().next().copied().expect("len > 0");
+            self.rows.remove(&oldest);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,5 +178,57 @@ mod tests {
             Err(WriteDeny::NeedsConfirm)
         );
         assert_eq!(authorize_write(Role::Developer, OpAuth::Full, true, false), Ok(()));
+    }
+
+    #[test]
+    fn fence_rejects_a_grant_issued_before_retire() {
+        let mut epoch = Epoch::new(4);
+        let grant_epoch = epoch.current;
+        assert_eq!(epoch.fence(grant_epoch), Ok(()));
+        epoch.retire();
+        assert_eq!(epoch.current, 5);
+        assert_eq!(epoch.fence(grant_epoch), Err("纪元已退役"));
+        assert_eq!(epoch.fence(epoch.current), Ok(()));
+    }
+
+    #[test]
+    fn same_minute_records_count_as_two_and_len_stays_one() {
+        let mut log = AuditLog::new();
+        log.record(10, "first");
+        log.record(10, "second");
+        assert_eq!(log.minute_count(10), 2);
+        assert_eq!(log.len(), 1);
+        assert_eq!(log.rows.get(&10).unwrap().message, "first");
+        log.record(11, "other");
+        assert_eq!(log.len(), 2);
+        assert_eq!(log.minute_count(11), 1);
+        assert_eq!(log.minute_count(9), 0);
+    }
+
+    #[test]
+    fn trim_drops_a_row_31_days_old_and_keeps_today() {
+        let mut log = AuditLog::new();
+        let today: i64 = 100;
+        let stale = (today - 31) * 1440;
+        let fresh = today * 1440;
+        log.record(stale, "old");
+        log.record(fresh, "today");
+        log.trim(today, RETENTION_ROWS, RETENTION_DAYS);
+        assert_eq!(log.len(), 1);
+        assert_eq!(log.minute_count(stale), 0);
+        assert_eq!(log.minute_count(fresh), 1);
+    }
+
+    #[test]
+    fn trim_with_max_rows_1_keeps_only_the_newest_minute() {
+        let mut log = AuditLog::new();
+        log.record(1, "oldest");
+        log.record(2, "middle");
+        log.record(3, "newest");
+        log.trim(10, 1, RETENTION_DAYS);
+        assert_eq!(log.len(), 1);
+        assert_eq!(log.minute_count(3), 1);
+        assert_eq!(log.minute_count(1), 0);
+        assert_eq!(log.minute_count(2), 0);
     }
 }

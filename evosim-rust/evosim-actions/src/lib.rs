@@ -6,7 +6,7 @@ pub use strategy::{
     WorkflowStepStrategy,
 };
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
@@ -216,6 +216,58 @@ pub fn extract_btw(text: &str) -> Vec<String> {
         .collect()
 }
 
+pub struct WeightedEdge<'a> {
+    pub from: &'a str,
+    pub to: &'a str,
+    pub weight: i64,
+}
+
+pub fn impact(edges: &[WeightedEdge<'_>], origin: &str) -> Vec<(String, i64)> {
+    let mut outgoing: HashMap<&str, Vec<(&str, i64)>> = HashMap::new();
+    for edge in edges {
+        outgoing.entry(edge.from).or_default().push((edge.to, edge.weight.max(0)));
+    }
+    if outgoing.get(origin).is_none_or(|next| next.is_empty()) {
+        return Vec::new();
+    }
+
+    let mut best: HashMap<&str, i64> = HashMap::from([(origin, 0)]);
+    let mut seen = HashSet::from([origin]);
+    let mut queue = VecDeque::from([origin]);
+    while let Some(node) = queue.pop_front() {
+        let base = best[&node];
+        let Some(next) = outgoing.get(node) else { continue };
+        for &(to, weight) in next {
+            let candidate = base.saturating_add(weight);
+            match best.get_mut(to) {
+                Some(prev) if candidate > *prev => *prev = candidate,
+                Some(_) => {}
+                None => {
+                    best.insert(to, candidate);
+                }
+            }
+            if seen.insert(to) {
+                queue.push_back(to);
+            }
+        }
+    }
+
+    let mut reached: Vec<(String, i64)> = best
+        .into_iter()
+        .filter(|(id, _)| *id != origin)
+        .map(|(id, weight)| (id.to_string(), weight))
+        .collect();
+    reached.sort_by(|left, right| left.0.cmp(&right.0));
+    reached
+}
+
+pub fn submit_steps(schema_ok: bool) -> Result<[&'static str; 5], &'static str> {
+    if !schema_ok {
+        return Err("结构校验失败");
+    }
+    Ok(["影响范围", "结构校验", "缺口分析", "变化总结", "联动报告"])
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActionRecord {
     pub id: String,
@@ -246,6 +298,15 @@ impl Catalog {
             return Err("参数不合法");
         }
         self.push("link-nodes", block)
+    }
+
+    pub fn open_gaps(&mut self, text: &str) -> Vec<ActionRecord> {
+        let mut opened = Vec::new();
+        for _gap in extract_btw(text) {
+            let Ok(action) = self.push("close-gap", false) else { continue };
+            opened.push(action);
+        }
+        opened
     }
 
     fn push(&mut self, name: &'static str, block: bool) -> Result<ActionRecord, &'static str> {
@@ -311,5 +372,62 @@ mod tests {
         let blocked = catalog.invoke_link("pay", "order", true).unwrap();
         assert_eq!(blocked.status, "blocked");
         assert_eq!(catalog.actions.len(), 1);
+    }
+
+    #[test]
+    fn impact_weights_follow_one_downstream_pass() {
+        let chain = [
+            WeightedEdge { from: "a", to: "b", weight: 2 },
+            WeightedEdge { from: "b", to: "c", weight: 3 },
+        ];
+        assert_eq!(impact(&chain, "a"), vec![("b".into(), 2), ("c".into(), 5)]);
+
+        let cycle = [
+            WeightedEdge { from: "a", to: "b", weight: 4 },
+            WeightedEdge { from: "b", to: "a", weight: 9 },
+        ];
+        assert_eq!(impact(&cycle, "a"), vec![("b".into(), 4)]);
+
+        let negative = [
+            WeightedEdge { from: "a", to: "b", weight: -5 },
+            WeightedEdge { from: "b", to: "c", weight: 3 },
+        ];
+        assert_eq!(impact(&negative, "a"), vec![("b".into(), 0), ("c".into(), 3)]);
+
+        let later = [
+            WeightedEdge { from: "a", to: "b", weight: 1 },
+            WeightedEdge { from: "a", to: "c", weight: 1 },
+            WeightedEdge { from: "b", to: "d", weight: 1 },
+            WeightedEdge { from: "c", to: "b", weight: 50 },
+        ];
+        assert_eq!(impact(&later, "a"), vec![("b".into(), 51), ("c".into(), 1), ("d".into(), 2)]);
+
+        assert!(impact(&chain, "c").is_empty());
+        assert!(impact(&[], "a").is_empty());
+        assert!(impact(&[WeightedEdge { from: "b", to: "c", weight: 1 }], "a").is_empty());
+    }
+
+    #[test]
+    fn submit_steps_stop_when_schema_is_rejected() {
+        assert_eq!(submit_steps(false).unwrap_err(), "结构校验失败");
+        assert_eq!(submit_steps(true).unwrap(), ["影响范围", "结构校验", "缺口分析", "变化总结", "联动报告"]);
+    }
+
+    #[test]
+    fn open_gaps_creates_done_close_gap_actions() {
+        let mut catalog = Catalog::new();
+        assert!(catalog.open_gaps("").is_empty());
+        assert!(catalog.open_gaps("hello").is_empty());
+        let opened = catalog.open_gaps("/btw 缺结算\nhello");
+        assert_eq!(opened, vec![ActionRecord {
+            id: "act-1".into(),
+            name: "close-gap",
+            status: "done",
+            blocked_reason: None,
+        }]);
+        assert_eq!(catalog.actions, opened);
+        assert_eq!(catalog.invoke_create("结算", false).unwrap().id, "act-2");
+        assert!(catalog.open_gaps("/btw   ").is_empty());
+        assert_eq!(catalog.invoke_link("a", "b", false).unwrap().id, "act-3");
     }
 }

@@ -133,6 +133,51 @@ pub fn preflight_undo(expected_hash: &str, actual_hash: Option<&str>, path_occup
     }
 }
 
+pub struct WriteTurn {
+    holder: Option<String>,
+}
+
+impl WriteTurn {
+    pub fn new() -> Self {
+        Self { holder: None }
+    }
+
+    pub fn acquire(&mut self, agent: &str) -> Result<(), &'static str> {
+        if agent.is_empty() {
+            return Err("写令牌无效");
+        }
+        if self.holder.is_some() {
+            return Err("写令牌被占用");
+        }
+        self.holder = Some(agent.to_string());
+        Ok(())
+    }
+
+    pub fn release(&mut self, agent: &str) -> Result<(), &'static str> {
+        if agent.is_empty() {
+            return Err("写令牌无效");
+        }
+        match self.holder.as_deref() {
+            Some(holder) if holder == agent => {
+                self.holder = None;
+                Ok(())
+            }
+            _ => Err("写令牌不属于该代理"),
+        }
+    }
+}
+
+pub fn still_inside(root: &str, path: &str) -> bool {
+    let root = fold_path(root);
+    let path = fold_path(path);
+    // `..` survives fold_path as its own segment; treat that parent hop as an
+    // empty segment and refuse it instead of resolving the escape.
+    if path.split('/').any(|segment| segment.is_empty() || segment == "..") {
+        return false;
+    }
+    path == root || path.starts_with(&format!("{root}/"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,5 +230,35 @@ mod tests {
             assert!(!workspace.contains(banned));
         }
         assert!(seen >= 10);
+    }
+
+    #[test]
+    fn second_acquire_fails_and_holder_can_still_release() {
+        let mut turn = WriteTurn::new();
+        turn.acquire("alpha").unwrap();
+        assert_eq!(turn.acquire("beta"), Err("写令牌被占用"));
+        assert_eq!(turn.acquire("alpha"), Err("写令牌被占用"));
+        assert_eq!(turn.acquire(""), Err("写令牌无效"));
+        turn.release("alpha").unwrap();
+        assert!(turn.holder.is_none());
+    }
+
+    #[test]
+    fn stranger_cannot_release_write_turn() {
+        let mut turn = WriteTurn::new();
+        assert_eq!(turn.release("beta"), Err("写令牌不属于该代理"));
+        turn.acquire("alpha").unwrap();
+        assert_eq!(turn.release("beta"), Err("写令牌不属于该代理"));
+        assert_eq!(turn.release(""), Err("写令牌无效"));
+        assert_eq!(turn.holder.as_deref(), Some("alpha"));
+        turn.release("alpha").unwrap();
+    }
+
+    #[test]
+    fn still_inside_rejects_dotdot_escape_and_accepts_child() {
+        assert!(still_inside("design", "design/pay.md"));
+        assert!(still_inside("design", "design"));
+        assert!(!still_inside("design", "design/../.git/config"));
+        assert!(!still_inside("design", "/etc/passwd"));
     }
 }
