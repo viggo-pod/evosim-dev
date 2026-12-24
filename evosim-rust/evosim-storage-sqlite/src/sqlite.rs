@@ -83,8 +83,6 @@ impl Store {
     }
 }
 
-const LATEST: i64 = 2;
-
 const MIGRATION_1: [&str; 3] = [
     "CREATE TABLE objects (
         rowid INTEGER PRIMARY KEY,
@@ -106,6 +104,48 @@ const MIGRATION_1: [&str; 3] = [
     )",
 ];
 
+const MIGRATION_2: [&str; 1] = ["ALTER TABLE objects ADD COLUMN revision INTEGER NOT NULL DEFAULT 0"];
+
+const MIGRATION_3: [&str; 4] = [
+    "ALTER TABLE objects ADD COLUMN kind TEXT NOT NULL DEFAULT 'Document'",
+    "ALTER TABLE objects ADD COLUMN byte_size INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE objects ADD COLUMN sampled_hash TEXT",
+    "ALTER TABLE objects ADD COLUMN integrity_hash TEXT",
+];
+
+const MIGRATION_4: [&str; 2] = [
+    "CREATE TABLE grants (
+        grant_id TEXT PRIMARY KEY,
+        role TEXT NOT NULL,
+        epoch INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+    )",
+    "CREATE TABLE audit_events (
+        id INTEGER PRIMARY KEY,
+        grant_id TEXT NOT NULL,
+        action TEXT NOT NULL,
+        accepted INTEGER NOT NULL,
+        at_ms INTEGER NOT NULL
+    )",
+];
+
+const MIGRATION_5: [&str; 1] = [
+    "CREATE TABLE workflow_runs (
+        run_id TEXT PRIMARY KEY,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        digest TEXT NOT NULL,
+        status TEXT NOT NULL
+    )",
+];
+
+const MIGRATIONS: [&'static [&'static str]; 5] = [
+    &MIGRATION_1,
+    &MIGRATION_2,
+    &MIGRATION_3,
+    &MIGRATION_4,
+    &MIGRATION_5,
+];
+
 async fn migrate(conn: &mut SqliteConnection) -> Result<(), SnapshotError> {
     sqlx::query("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)")
         .execute(&mut *conn)
@@ -115,24 +155,20 @@ async fn migrate(conn: &mut SqliteConnection) -> Result<(), SnapshotError> {
         .fetch_one(&mut *conn)
         .await
         .map_err(db)?;
-    if current > LATEST {
+    let latest = MIGRATIONS.len() as i64;
+    if current > latest {
         return Err(SnapshotError::Database("数据库版本过新".to_string()));
     }
-    if current < 1 {
-        for statement in MIGRATION_1 {
+    for (index, statements) in MIGRATIONS.iter().enumerate() {
+        let version = (index as i64) + 1;
+        if current >= version {
+            continue;
+        }
+        for statement in statements.iter().copied() {
             sqlx::query(statement).execute(&mut *conn).await.map_err(db)?;
         }
-        sqlx::query("INSERT INTO schema_migrations (version) VALUES (1)")
-            .execute(&mut *conn)
-            .await
-            .map_err(db)?;
-    }
-    if current < 2 {
-        sqlx::query("ALTER TABLE objects ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
-            .execute(&mut *conn)
-            .await
-            .map_err(db)?;
-        sqlx::query("INSERT INTO schema_migrations (version) VALUES (2)")
+        sqlx::query("INSERT INTO schema_migrations (version) VALUES (?)")
+            .bind(version)
             .execute(&mut *conn)
             .await
             .map_err(db)?;
@@ -237,10 +273,10 @@ mod tests {
     async fn migrations_apply_once_and_reject_a_newer_database() {
         let path = dest("mig");
         let mut store = Store::open_file(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 2);
+        assert_eq!(store.schema_version().await.unwrap(), 5);
         drop(store);
         let mut again = Store::open_existing(&path).await.unwrap();
-        assert_eq!(again.schema_version().await.unwrap(), 2);
+        assert_eq!(again.schema_version().await.unwrap(), 5);
         drop(again);
         let options = SqliteConnectOptions::from_str(&format!("sqlite:{}", path.display())).unwrap();
         let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
@@ -253,6 +289,48 @@ mod tests {
             Err(error) => assert_eq!(error, SnapshotError::Database("数据库版本过新".into())),
             Ok(_) => panic!("newer database was opened"),
         }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn a_version_two_database_keeps_its_rows() {
+        let path = dest("old");
+        let options = SqliteConnectOptions::from_str(&format!("sqlite:{}", path.display()))
+            .unwrap()
+            .create_if_missing(true);
+        let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+        for statement in MIGRATION_1.iter().chain(MIGRATION_2.iter()).copied() {
+            sqlx::query(statement).execute(&mut conn).await.unwrap();
+        }
+        sqlx::query("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY)")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO schema_migrations (version) VALUES (1), (2)")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO objects (rowid, object_id, title, body, revision) VALUES (1, 'pay', '支付', '支付网关', 4)")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        drop(conn);
+
+        let mut store = Store::open_existing(&path).await.unwrap();
+        assert_eq!(store.schema_version().await.unwrap(), 5);
+        let row: (String, i64, String) = sqlx::query_as("SELECT title, revision, kind FROM objects WHERE object_id = 'pay'")
+            .fetch_one(&mut store.conn)
+            .await
+            .unwrap();
+        assert_eq!(row, ("支付".into(), 4, "Document".into()));
+        let tables: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('grants', 'audit_events', 'workflow_runs')",
+        )
+        .fetch_one(&mut store.conn)
+        .await
+        .unwrap();
+        assert_eq!(tables, 3);
+        drop(store);
         let _ = std::fs::remove_file(&path);
     }
 }
