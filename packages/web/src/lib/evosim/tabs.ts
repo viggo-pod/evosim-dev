@@ -77,3 +77,21 @@ export function detachTab(
   if (!tab || tab.pinned) return { remaining: tabs, detached: null };
   return { remaining: tabs.filter((item) => item.id !== id), detached: tab };
 }
+
+const WINDOW_KEY = "evosim-window:";
+
+export function windowHandoffKey(id: string): string {
+  return `${WINDOW_KEY}${id}`;
+}
+
+/** Same-origin popup path. Rejects an id that could change the path or query shape. */
+export function windowSearch(id: string): string | null {
+  if (!id.trim() || /[/?#\\]/.test(id)) return null;
+  return `/?window=${encodeURIComponent(id)}`;
+}
+
+export function readWindowId(search: string): string | null {
+  const id = new URLSearchParams(search).get("window");
+  if (!id || !id.trim() || /[/?#\\]/.test(id)) return null;
+  return id;
+}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { closeTabByButton, detachTab, readServerSession, readTabSession, reorderTabs, sessionRequest } from "./tabs.ts";
+import { closeTabByButton, detachTab, readServerSession, readTabSession, readWindowId, reorderTabs, sessionRequest, windowSearch } from "./tabs.ts";
 import type { WorkspaceTab } from "./types.ts";
 
 const tabs: WorkspaceTab[] = [
@@ -50,6 +50,10 @@ describe("workspace tabs", () => {
     const pinned = detachTab(tabs, "a");
     assert.equal(pinned.detached, null);
     assert.equal(pinned.remaining, tabs);
+    assert.equal(windowSearch("c"), "/?window=c");
+    assert.equal(windowSearch("a/b"), null);
+    assert.equal(readWindowId("?window=c"), "c");
+    assert.equal(readWindowId("?window=a%2Fb"), null);
   });
 
   it("round-trips a server session through activeTab", () => {

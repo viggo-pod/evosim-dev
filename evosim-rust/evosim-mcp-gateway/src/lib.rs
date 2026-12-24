@@ -31,6 +31,7 @@ pub enum GateError {
     Grep,
     StaleEpoch,
     Superseded,
+    Challenge,
 }
 
 impl GateError {
@@ -49,8 +50,26 @@ impl GateError {
             Self::Grep => "已有 grep 在执行。",
             Self::StaleEpoch => "授权纪元已过期。",
             Self::Superseded => "授权已被更新的纪元取代。",
+            Self::Challenge => "需要 Bearer 令牌。",
         }
     }
+}
+
+pub const CHALLENGE_HEADER: &str = "Bearer realm=\"evosim\"";
+
+/// Fail closed unless `Authorization` is a non-empty Bearer token.
+/// This does not issue tokens. There is no OAuth authorization server here.
+pub fn bearer_challenge(authorization: Option<&str>) -> Result<(), GateError> {
+    let Some(value) = authorization.map(str::trim).filter(|item| !item.is_empty()) else {
+        return Err(GateError::Challenge);
+    };
+    let Some(token) = value.strip_prefix("Bearer ") else {
+        return Err(GateError::Challenge);
+    };
+    if token.is_empty() || token.chars().any(char::is_whitespace) {
+        return Err(GateError::Challenge);
+    }
+    Ok(())
 }
 
 pub fn bind_address(bind: &str, tls: bool) -> Result<(), GateError> {
@@ -304,6 +323,12 @@ mod tests {
         assert_eq!(bind_address("127.0.0.1", false), Ok(()));
         assert_eq!(bind_address("[::1]", false), Ok(()));
         assert_eq!(HEADER_PREFIX, "x-evosim-");
+        assert_eq!(bearer_challenge(None), Err(GateError::Challenge));
+        assert_eq!(bearer_challenge(Some("Basic abc")), Err(GateError::Challenge));
+        assert_eq!(bearer_challenge(Some("Bearer ")), Err(GateError::Challenge));
+        assert_eq!(bearer_challenge(Some("Bearer a b")), Err(GateError::Challenge));
+        assert_eq!(bearer_challenge(Some("Bearer token")), Ok(()));
+        assert_eq!(CHALLENGE_HEADER, "Bearer realm=\"evosim\"");
     }
 
     #[test]

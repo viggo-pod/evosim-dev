@@ -558,6 +558,8 @@ pub fn embedding_status(has_key: bool) -> SearchStatus {
 
 /// Local hashing embedder. This is not a neural model and does not call a network.
 pub const EMBED_MODEL: &str = "hash-32";
+/// The embed cache in this crate is process memory. LanceDB lives in `evosim-vector-index` and is not this cache.
+pub const EMBED_STORE: &str = "memory";
 pub const EMBED_DIM: usize = 32;
 
 pub fn embed_text(text: &str) -> Vec<f32> {

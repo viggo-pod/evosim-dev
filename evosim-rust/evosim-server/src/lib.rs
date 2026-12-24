@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use axum::extract::{Json, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Router, response::IntoResponse};
 use evosim_actions::{compile, impact, run_typed, submit_steps, Step, TypedStep, WeightedEdge};
@@ -11,9 +11,9 @@ use evosim_auth::{Epoch, OpAuth};
 use evosim_canvas_exchange::{layout_editable, pick_engine, place};
 use evosim_fs_guard::{still_inside, WriteTurn};
 use evosim_grounding::{associate, reason, CitedSource};
-use evosim_mcp_gateway::{bind_address, GateError};
+use evosim_mcp_gateway::{bearer_challenge, bind_address, GateError, CHALLENGE_HEADER};
 use evosim_ontology::{to_rdf, upgrade_node_index, validate, OntologyObject, SchemaRegistry};
-use evosim_search::{embed_text, embedding_status, grep_lines, relation_path, rrf_order, search, Access, Doc, SearchQuery, SearchStatus, EMBED_MODEL};
+use evosim_search::{apply_file_change, embed_text, embedding_status, grep_lines, relation_path, rrf_order, search, Access, Doc, FileChange, SearchQuery, SearchStatus, EMBED_MODEL, EMBED_STORE};
 use evosim_storage_sqlite::{SnapshotError, Store};
 use serde_json::{json, Value};
 
@@ -76,6 +76,7 @@ pub fn wave2_router() -> Router {
         .route("/search/path", post(search_path))
         .route("/search/grep", post(search_grep))
         .route("/search/embed", post(search_embed))
+        .route("/search/file-change", post(search_file_change))
 }
 
 #[derive(Clone)]
@@ -93,6 +94,7 @@ pub fn wave3_router() -> Router {
         .route("/impact", post(action_impact))
         .route("/submit", post(action_submit))
         .route("/workflow/run", post(workflow_run))
+        .route("/mcp/challenge", post(mcp_challenge))
         .with_state(state)
 }
 
@@ -644,9 +646,52 @@ async fn search_embed(Json(body): Json<Value>) -> impl IntoResponse {
     let values = embed_text(text);
     (
         StatusCode::OK,
-        Json(json!({"ok": true, "status": status, "model": EMBED_MODEL, "values": values})),
+        Json(json!({"ok": true, "status": status, "model": EMBED_MODEL, "store": EMBED_STORE, "values": values})),
     )
         .into_response()
+}
+
+async fn search_file_change(Json(body): Json<Value>) -> impl IntoResponse {
+    let mut docs = body
+        .get("docs")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(doc_from).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let Some(change) = body.get("change") else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "参数不合法"}))).into_response();
+    };
+    let Some(id) = change.get("id").and_then(Value::as_str) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "参数不合法"}))).into_response();
+    };
+    apply_file_change(
+        &mut docs,
+        FileChange {
+            id: id.to_string(),
+            deleted: change.get("deleted").and_then(Value::as_bool).unwrap_or(false),
+            title: change.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
+            text: change.get("text").and_then(Value::as_str).unwrap_or("").to_string(),
+            path: change.get("path").and_then(Value::as_str).unwrap_or("").to_string(),
+        },
+    );
+    let docs = docs
+        .iter()
+        .map(|doc| json!({"id": doc.id, "title": doc.title, "path": doc.path}))
+        .collect::<Vec<_>>();
+    (StatusCode::OK, Json(json!({"ok": true, "mode": "incremental", "docs": docs}))).into_response()
+}
+
+async fn mcp_challenge(headers: HeaderMap) -> impl IntoResponse {
+    let authorization = headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok());
+    match bearer_challenge(authorization) {
+        Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
+        Err(error) => {
+            let mut response = (StatusCode::UNAUTHORIZED, Json(json!({"ok": false, "reason": error.reason()}))).into_response();
+            if let Ok(value) = HeaderValue::from_str(CHALLENGE_HEADER) {
+                response.headers_mut().insert(header::WWW_AUTHENTICATE, value);
+            }
+            response
+        }
+    }
 }
 
 fn typed_steps(body: &Value) -> Vec<TypedStep> {
@@ -1168,6 +1213,20 @@ mod tests {
         assert!(degraded.contains("\"ok\":true"), "{degraded}");
         assert!(degraded.contains("\"status\":\"degraded\""), "{degraded}");
         assert!(degraded.contains("\"model\":\"hash-32\""), "{degraded}");
+        assert!(degraded.contains("\"store\":\"memory\""), "{degraded}");
+
+        let changed = exchange(
+            addr,
+            &post_json(
+                "/search/file-change",
+                r#"{"docs":[{"id":"pay","title":"旧","text":"旧","path":"a.md"}],"change":{"id":"pay","title":"新","text":"新正文","path":"b.md"}}"#,
+            ),
+        )
+        .await;
+        assert!(changed.contains("200"), "{changed}");
+        assert!(changed.contains("\"mode\":\"incremental\""), "{changed}");
+        assert!(changed.contains("\"title\":\"新\""), "{changed}");
+        assert!(changed.contains("\"path\":\"b.md\""), "{changed}");
     }
 
     #[tokio::test]
@@ -1252,6 +1311,19 @@ mod tests {
         let shell = exchange(addr, &post_json("/workflow/run", r#"{"steps":[{"id":"run","kind":"shell","needs":[]}]}"#)).await;
         assert!(shell.contains("400"), "{shell}");
         assert!(shell.contains("未知步骤类型"), "{shell}");
+
+        let missing = exchange(addr, "POST /mcp/challenge HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+        assert!(missing.contains("401"), "{missing}");
+        assert!(missing.contains("需要 Bearer 令牌"), "{missing}");
+        assert!(missing.contains("WWW-Authenticate: Bearer realm=\"evosim\""), "{missing}");
+
+        let allowed = exchange(
+            addr,
+            "POST /mcp/challenge HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer token\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(allowed.contains("200"), "{allowed}");
+        assert!(allowed.contains("\"ok\":true"), "{allowed}");
     }
 
     fn post_json(path: &str, body: &str) -> String {

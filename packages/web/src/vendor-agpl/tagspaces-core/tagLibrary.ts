@@ -5,6 +5,8 @@ This is a clean implementation of the EvoSim contract, not a verbatim copy.
 */
 
 export const STORAGE_KEY = "evosimTagLibrary";
+/** macOS `xattr` is not called. Tags stay in the sidecar JSON. */
+export const MAC_XATTR = "未接入";
 
 export type Tag = { name: string; color: string };
 

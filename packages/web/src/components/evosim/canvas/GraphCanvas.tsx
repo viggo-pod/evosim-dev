@@ -351,6 +351,8 @@ function CytoscapeCanvas({
   onSelect: (id: string) => void;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const panRef = useRef({ x: 0, y: 0 });
+  const cyRef = useRef<cytoscape.Core | null>(null);
 
   useEffect(() => {
     const container = hostRef.current;
@@ -360,21 +362,35 @@ function CytoscapeCanvas({
       elements: toCytoscapeElements(nodes, edges),
       layout: { name: "preset", fit: false },
       zoom,
+      pan: panRef.current,
       selectionType: "single",
       boxSelectionEnabled: false,
       style: CY_STYLE,
     });
-    if (selectedId != null) {
-      const match = cy.getElementById(selectedId);
-      if (match.nonempty() && match.isNode()) match.select();
-    }
+    cyRef.current = cy;
+    cy.on("pan", () => {
+      const pan = cy.pan();
+      panRef.current = { x: pan.x, y: pan.y };
+    });
     cy.on("tap", "node", (event) => {
       onSelect(event.target.id());
     });
     return () => {
+      const pan = cy.pan();
+      panRef.current = { x: pan.x, y: pan.y };
       cy.destroy();
+      cyRef.current = null;
     };
-  }, [edges, nodes, onSelect, selectedId, zoom]);
+  }, [edges, nodes, onSelect, zoom]);
+
+  useEffect(() => {
+    const cy = cyRef.current;
+    if (!cy) return;
+    cy.nodes().unselect();
+    if (selectedId == null) return;
+    const match = cy.getElementById(selectedId);
+    if (match.nonempty() && match.isNode()) match.select();
+  }, [selectedId]);
 
   return <div ref={hostRef} className="absolute inset-0" data-graph-engine="cytoscape" />;
 }

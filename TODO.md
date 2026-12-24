@@ -46,11 +46,11 @@
 
 ### 评审回填（未闭合，阻止把 Wave 0 当成已归档）
 
-- [ ] `W0-R1` `cargo-deny` 必须在 CI 里实际执行，不能只提交 `deny.toml`。
-- [ ] `W0-R2` 安装 `openspec` 后跑通 `openspec validate --all --strict`。本地结构脚本不能代替它。
-- [ ] `W0-R3` `lancedb`、`rmcp`、`ts-rs`、`schemars` 已写在 workspace 依赖里，但没有任何 crate 引用。要么接入，要么从清单里标明未接入。
-- [ ] `W0-R4` 安装并锁定 `@tagspaces/tagspaces-common@4.8.9` 与 `@tagspaces/tagspaces-search@4.9.3`，锁文件不得出现 `@tagspacespro/*`。
-- [ ] `W0-R5` 给 `cargo-deny` 和零污染扫描补一条故意写入禁词后必须失败的负例，测完删除。
+- [x] `W0-R1` `cargo-deny` 在 `.github/workflows/wave0.yml` 里执行。
+- [x] `W0-R2` CI 安装 OpenSpec 后执行 `openspec validate --all --strict`。
+- [x] `W0-R3` `lancedb` 由 `evosim-vector-index` 引用，`rmcp` 由 `evosim-mcp-gateway` 引用，`ts-rs` 与 `schemars` 由 `evosim-actions` 引用。
+- [x] `W0-R4` 锁文件固定 `@tagspaces/tagspaces-common@4.8.9` 与 `@tagspaces/tagspaces-search@4.9.3`，没有 `@tagspacespro/*`。
+- [x] `W0-R5` `scripts/negative-gate.sh` 在 CI 里跑负例。
 
 ---
 
@@ -79,10 +79,10 @@
 
 ### 评审回填（未闭合）
 
-- [ ] `W1-R1` RDF 往返目前只接受本仓库写出的约束子集，不能当作通用 OWL 解析器勾完。
-- [ ] `W1-R2` 标签库是按契约重写的，不是 `taglibrary-utils.ts` 原文移植，也没有调用 macOS `xattr`。
-- [ ] `W1-R3` `POST /rag` 能返回关联或「无关联」，画布节点还没有逐跳高亮。
-- [ ] `W1-R4` 引用重绑只比较整文件哈希，没有绑到文本块或代码块。
+- [ ] `W1-R1` RDF 往返只接受本仓库写出的子集。任意 RDF/XML 会得到「无法解析」。这不是通用 OWL 解析器。
+- [x] `W1-R2` 标签库按契约重写，不是 `taglibrary-utils.ts` 原文。`MAC_XATTR` 标为「未接入」，不调用 macOS `xattr`。
+- [x] `W1-R3` 搜索先点亮命中节点，侧栏「下一跳」沿关系往下走。无关联不点亮。
+- [x] `W1-R4` `rebind_chunk` 在整文件哈希不变时保留文本块或代码块跨度。
 
 ---
 
@@ -112,10 +112,10 @@
 
 ### 评审回填（未闭合）
 
-- [ ] `W2-R1` `pick_engine(1000)` 只返回字符串 `cytoscape`，没有加载 Cytoscape.js，也不能在 1000 节点下保持视口。
-- [ ] `W2-R2` `EmbeddingCache` 是 500 条、1 小时的内存缓存，不是 LanceDB。无密钥降级已有，文件监听增量没有。
-- [ ] `W2-R3` `workspace_sessions` 已能存标签 JSON（schema 11），浏览器标签还没有读写这张表。
-- [ ] `W2-R4` 没有独立操作系统窗口。中键关闭和固定标签不可拆只在纯函数里。
+- [x] `W2-R1` 节点数达到 1000 时加载 Cytoscape.js。无头实例保持缩放、平移和选中。画布选中变化不再重置平移。
+- [ ] `W2-R2` 嵌入缓存仍是进程内存，不是 LanceDB。`POST /search/file-change` 能增量改索引。没有操作系统文件监听。
+- [x] `W2-R3` 浏览器通过 `POST /db/session` 与 `POST /db/session/load` 读写 `workspace_sessions`。服务不在时退回 `sessionStorage`。
+- [x] `W2-R4` 未固定标签用 `window.open` 拆到新浏览器窗口。固定标签拆不出去。这不是独立桌面壳。
 
 ---
 
@@ -149,11 +149,11 @@
 
 ### 评审回填（未闭合）
 
-- [ ] `W3-R1` 写令牌、`still_inside`、子树锁已有。没有 `merge-queue.json`、worktree，也没有把冲突副本写到磁盘。
-- [ ] `W3-R2` 纪元围栏和分钟级审计裁剪已有。审计写入失败还不会阻断已经通过认证的请求。
-- [ ] `W3-R3` MCP 只有绑定、TLS 和内存限流。没有会话池、OAuth，也没有真实 MCP 传输。
-- [ ] `W3-R4` `submit_steps` 在结构不合法时返回「结构校验失败」，后面四步并没有执行。
-- [ ] `W3-R5` 快照有 13 个 blocker 和 `VACUUM INTO`。没有四把维护锁，也没有拒绝符号链接数据库。
+- [x] `W3-R1` 冲突副本写入 `merge-queue.json`。`open_worktree` 在 `worktrees/<agent>/` 建目录。不调用 git。
+- [x] `W3-R2` 审计写入失败时 `authorize_write` 返回 `AuditFailed`，已认证请求不再继续。
+- [ ] `W3-R3` 会话池、内存双工和 Bearer 挑战已有。没有发牌服务器，也没有对外监听套接字。
+- [x] `W3-R4` `submit_steps(true)` 依次执行影响范围、结构校验、缺口分析、变化总结、联动报告。结构不合法时一步都不跑。
+- [x] `W3-R5` 四把维护锁会挡住快照。打开数据库前拒绝符号链接。
 
 ---
 

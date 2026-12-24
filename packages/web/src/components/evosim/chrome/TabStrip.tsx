@@ -12,6 +12,7 @@ export function TabStrip() {
   const openTab = useEvosim((state) => state.openTab);
   const closeTab = useEvosim((state) => state.closeTab);
   const pinTab = useEvosim((state) => state.pinTab);
+  const detachWindow = useEvosim((state) => state.detachWindow);
   const activateTab = useEvosim((state) => state.activateTab);
   const reorder = useEvosim((state) => state.reorderTabs);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -55,6 +56,15 @@ export function TabStrip() {
               className={`inline-flex size-6 items-center justify-center rounded-md ${tab.pinned ? "text-primary" : "text-muted"}`}
             >
               <Pin className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label={locale === "en" ? "Detach" : "拆出"}
+              disabled={tab.pinned}
+              onClick={() => detachWindow(tab.id)}
+              className="inline-flex size-6 items-center justify-center rounded-md text-muted disabled:opacity-30"
+            >
+              ↗
             </button>
             <button
               type="button"

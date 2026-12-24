@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  MAC_XATTR,
   STORAGE_KEY,
   assertTag,
   contentHashUnchanged,
@@ -16,6 +17,7 @@ import type { Library } from "./tagLibrary.ts";
 describe("lock-free tag library", () => {
   it("isolates workspaces and keeps earlier workspaces in the stored JSON", () => {
     assert.equal(STORAGE_KEY, "evosimTagLibrary");
+    assert.equal(MAC_XATTR, "未接入");
 
     const store: Record<string, string> = { unrelated: "keep" };
     const beta: Library = {

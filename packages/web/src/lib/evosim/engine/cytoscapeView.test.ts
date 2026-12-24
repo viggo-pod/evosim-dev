@@ -50,6 +50,21 @@ describe("cytoscape view", () => {
     assert.deepEqual(view.pan, { x: 4, y: 6 });
   });
 
+  it("keeps zoom, pan, and the selected node across 1000 nodes", () => {
+    const many = Array.from({ length: 1000 }, (_, index) => ({ id: `n${index}`, x: index, y: index % 40 }));
+    const view = mountGraph({
+      nodes: many,
+      edges: [{ id: "e", source: "n0", target: "n1" }],
+      zoom: 0.4,
+      pan: { x: 12, y: 8 },
+      selectedId: "n500",
+    });
+    assert.equal(view.engine, "cytoscape");
+    assert.equal(view.zoom, 0.4);
+    assert.deepEqual(view.pan, { x: 12, y: 8 });
+    assert.equal(view.selectedId, "n500");
+  });
+
   it("rejects an empty node list", () => {
     assert.throws(
       () =>

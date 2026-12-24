@@ -16,7 +16,7 @@ import { searchHybrid, type Doc } from "@/lib/evosim/engine/hybrid";
 import { highlightThrough, relationHops } from "@/lib/evosim/engine/hops";
 import { applyCloseGap } from "@/lib/evosim/engine/wave4";
 import { readLocale, readTheme, type Locale, type ThemeMode } from "@/lib/evosim/i18n";
-import { readServerSession, readTabSession, reorderTabs, sessionRequest } from "@/lib/evosim/tabs";
+import { detachTab, isWorkspaceTab, readServerSession, readTabSession, readWindowId, reorderTabs, sessionRequest, windowHandoffKey, windowSearch } from "@/lib/evosim/tabs";
 import {
   bindMcp,
   pushCheckpoint,
@@ -50,10 +50,26 @@ function diagnose(objects: OntologyObject[]): Diagnostic[] {
 const initialObjects = recompute(ORDER_OBJECTS);
 
 const savedTabs = readTabSession(typeof sessionStorage === "undefined" ? null : sessionStorage.getItem("evosim.tabs"));
-const initialTabs: WorkspaceTab[] = savedTabs?.tabs ?? [
-  { id: "tab-order", title: "订单履约", pinned: true, layout: "hierarchy", query: "" },
-];
-const initialActive = savedTabs?.activeTabId ?? initialTabs[0]?.id ?? "tab-order";
+
+function detachedTab(): WorkspaceTab | null {
+  if (typeof location === "undefined" || typeof localStorage === "undefined") return null;
+  const id = readWindowId(location.search);
+  if (!id) return null;
+  const raw = localStorage.getItem(windowHandoffKey(id));
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isWorkspaceTab(parsed) && parsed.id === id ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+const popped = detachedTab();
+const initialTabs: WorkspaceTab[] = popped
+  ? [popped]
+  : (savedTabs?.tabs ?? [{ id: "tab-order", title: "订单履约", pinned: true, layout: "hierarchy", query: "" }]);
+const initialActive = popped?.id ?? savedTabs?.activeTabId ?? initialTabs[0]?.id ?? "tab-order";
 const initialTab = initialTabs.find((tab) => tab.id === initialActive) ?? initialTabs[0];
 
 type State = {
@@ -120,6 +136,7 @@ type State = {
   importCanvas: (text: string) => void;
   openTab: () => void;
   closeTab: (id: string) => void;
+  detachWindow: (id: string) => void;
   pinTab: (id: string) => void;
   activateTab: (id: string) => void;
   reorderTabs: (fromId: string, toId: string) => void;
@@ -548,6 +565,32 @@ export const useEvosim = create<State>((set, get) => {
         ...viewFor(state.objects, state.tags, active.query, state.role),
       };
     }),
+  detachWindow: (id) => {
+    const state = get();
+    const moved = detachTab(state.tabs, id);
+    if (!moved.detached || moved.remaining.length === 0) {
+      set({ notice: "固定标签不能拆出去。" });
+      return;
+    }
+    const search = windowSearch(moved.detached.id);
+    if (!search) return;
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(windowHandoffKey(moved.detached.id), JSON.stringify(moved.detached));
+    }
+    if (typeof window !== "undefined") {
+      window.open(search, `evosim-${moved.detached.id}`, "popup,width=960,height=720");
+    }
+    const active = state.activeTabId === id ? moved.remaining[moved.remaining.length - 1] : moved.remaining.find((tab) => tab.id === state.activeTabId);
+    if (!active) return;
+    set({
+      tabs: moved.remaining,
+      activeTabId: active.id,
+      layout: active.layout,
+      query: active.query,
+      notice: "已拆到新窗口。",
+      ...viewFor(state.objects, state.tags, active.query, state.role),
+    });
+  },
   pinTab: (id) =>
     set((state) => ({
       tabs: state.tabs.map((tab) => (tab.id === id ? { ...tab, pinned: !tab.pinned } : tab)),

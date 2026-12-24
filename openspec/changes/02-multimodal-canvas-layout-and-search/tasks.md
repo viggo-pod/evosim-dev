@@ -33,8 +33,8 @@
 
 ## 5. 评审回填（未闭合，本 Change 不可归档）
 
-- [ ] 5.1 `pick_engine` 返回 `cytoscape` 之前，必须真正加载 Cytoscape.js，并在 1000 节点时保持视口与选中态。
-- [ ] 5.2 嵌入缓存换成 LanceDB，或在规格里把内存缓存写成未接入。文件变更要触发增量索引。
-- [ ] 5.3 浏览器标签页读写 SQLite `workspace_sessions`，重启后恢复。纯函数快照不算 F10 完成。
-- [ ] 5.4 补独立子窗口。中键关闭和固定不可拆已经有纯函数，不能据此勾掉拖出窗口。
+- [x] 5.1 节点达到 1000 时加载 Cytoscape.js，并保持缩放、平移与选中。
+- [ ] 5.2 嵌入缓存仍是内存，不是 LanceDB。`POST /search/file-change` 做增量索引。没有操作系统文件监听。
+- [x] 5.3 浏览器标签页读写 SQLite `workspace_sessions`。服务不在时退回 `sessionStorage`。
+- [x] 5.4 未固定标签可拆到新浏览器窗口。固定标签不可拆。不是独立桌面壳。
 

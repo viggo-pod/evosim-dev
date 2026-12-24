@@ -301,6 +301,22 @@ pub fn enqueue_conflict(
     Ok(())
 }
 
+/// Directory under `<root>/worktrees/<agent>`. This is not a git worktree and does not spawn git.
+pub fn open_worktree(root: &std::path::Path, agent_id: &str) -> std::io::Result<std::path::PathBuf> {
+    let safe: String = agent_id
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '-')
+        .take(24)
+        .collect();
+    if safe.is_empty() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "工作树代理无效"));
+    }
+    let dest = root.join("worktrees").join(safe);
+    std::fs::create_dir_all(&dest)?;
+    std::fs::write(dest.join("AGENT"), agent_id.as_bytes())?;
+    Ok(dest)
+}
+
 fn conflict_relative(path: &str, agent_id: &str) -> std::io::Result<std::path::PathBuf> {
     let name = conflict_name(path, agent_id);
     let relative = std::path::PathBuf::from(&name);
@@ -536,6 +552,18 @@ mod tests {
         assert!(enqueue_conflict(&root, ".git/config", "agent", 1, b"nope").is_err());
         assert!(!root.join(".git").exists());
         assert!(!root.join("merge-queue.json").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn open_worktree_creates_an_agent_directory_and_refuses_a_blank_agent() {
+        let root = scratch_root("tree");
+        let _ = fs::remove_dir_all(&root);
+        let dest = open_worktree(&root, "agent b").unwrap();
+        assert_eq!(dest, root.join("worktrees").join("agentb"));
+        assert_eq!(fs::read_to_string(dest.join("AGENT")).unwrap(), "agent b");
+        assert!(open_worktree(&root, "///").is_err());
+        assert!(!root.join(".git").exists());
         let _ = fs::remove_dir_all(&root);
     }
 }
