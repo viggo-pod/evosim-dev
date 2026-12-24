@@ -689,6 +689,36 @@ impl Store {
             .map_err(db)?;
         Ok(())
     }
+
+    pub async fn save_session(&mut self, session_id: &str, tabs_json: &str, active_tab: &str) -> Result<(), SnapshotError> {
+        if session_id.is_empty() {
+            return Err(SnapshotError::Database("会话缺少标识".to_string()));
+        }
+        sqlx::query(
+            "INSERT INTO workspace_sessions (session_id, tabs_json, active_tab) VALUES (?, ?, ?)
+             ON CONFLICT(session_id) DO UPDATE SET tabs_json = excluded.tabs_json, active_tab = excluded.active_tab",
+        )
+        .bind(session_id)
+        .bind(tabs_json)
+        .bind(active_tab)
+        .execute(&mut self.conn)
+        .await
+        .map_err(db)?;
+        Ok(())
+    }
+
+    pub async fn load_session(&mut self, session_id: &str) -> Result<Option<(String, String)>, SnapshotError> {
+        if session_id.is_empty() {
+            return Err(SnapshotError::Database("会话缺少标识".to_string()));
+        }
+        let row = sqlx::query("SELECT tabs_json, active_tab FROM workspace_sessions WHERE session_id = ?")
+            .bind(session_id)
+            .fetch_optional(&mut self.conn)
+            .await
+            .map_err(db)?;
+        let Some(row) = row else { return Ok(None) };
+        Ok(Some((row.try_get(0).map_err(db)?, row.try_get(1).map_err(db)?)))
+    }
 }
 
 const MIGRATION_1: [&str; 3] = [
@@ -790,7 +820,11 @@ const MIGRATION_10: [&str; 2] = [
     "ALTER TABLE relations ADD COLUMN kind TEXT NOT NULL DEFAULT 'related'",
 ];
 
-const MIGRATIONS: [&'static [&'static str]; 10] = [
+const MIGRATION_11: [&str; 1] = [
+    "CREATE TABLE workspace_sessions (session_id TEXT PRIMARY KEY, tabs_json TEXT NOT NULL, active_tab TEXT NOT NULL)",
+];
+
+const MIGRATIONS: [&'static [&'static str]; 11] = [
     &MIGRATION_1,
     &MIGRATION_2,
     &MIGRATION_3,
@@ -801,6 +835,7 @@ const MIGRATIONS: [&'static [&'static str]; 10] = [
     &MIGRATION_8,
     &MIGRATION_9,
     &MIGRATION_10,
+    &MIGRATION_11,
 ];
 
 async fn migrate(conn: &mut SqliteConnection) -> Result<(), SnapshotError> {
@@ -984,10 +1019,10 @@ mod tests {
     async fn migrations_apply_once_and_reject_a_newer_database() {
         let path = dest("mig");
         let mut store = Store::open_file(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 10);
+        assert_eq!(store.schema_version().await.unwrap(), 11);
         drop(store);
         let mut again = Store::open_existing(&path).await.unwrap();
-        assert_eq!(again.schema_version().await.unwrap(), 10);
+        assert_eq!(again.schema_version().await.unwrap(), 11);
         drop(again);
         let options = SqliteConnectOptions::from_str(&format!("sqlite:{}", path.display())).unwrap();
         let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
@@ -1028,7 +1063,7 @@ mod tests {
         drop(conn);
 
         let mut store = Store::open_existing(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 10);
+        assert_eq!(store.schema_version().await.unwrap(), 11);
         let row: (String, i64, String) = sqlx::query_as("SELECT title, revision, kind FROM objects WHERE object_id = 'pay'")
             .fetch_one(&mut store.conn)
             .await
@@ -1215,7 +1250,7 @@ mod tests {
     async fn ontology_objects_link_and_rebind_only_when_the_hash_matches() {
         let path = dest("onto");
         let mut store = Store::open_file(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 10);
+        assert_eq!(store.schema_version().await.unwrap(), 11);
         store
             .save_ontology("pay", "spec", "document", "支付", "{}", Some("gdd/pay.md"), Some("abc"), "read")
             .await
@@ -1251,6 +1286,34 @@ mod tests {
             store.link_ontology("pay", "owns", "order").await.unwrap_err(),
             SnapshotError::Database("关系类型不存在".into())
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn workspace_sessions_round_trip_and_reject_an_empty_id() {
+        let path = dest("session");
+        let mut store = Store::open_file(&path).await.unwrap();
+        assert_eq!(store.schema_version().await.unwrap(), 11);
+        store.save_session("main", r#"[{"id":"a"}]"#, "a").await.unwrap();
+        assert_eq!(
+            store.load_session("main").await.unwrap(),
+            Some((r#"[{"id":"a"}]"#.into(), "a".into()))
+        );
+        store.save_session("main", r#"[{"id":"b"}]"#, "b").await.unwrap();
+        assert_eq!(
+            store.load_session("main").await.unwrap(),
+            Some((r#"[{"id":"b"}]"#.into(), "b".into()))
+        );
+        assert_eq!(
+            store.save_session("", "[]", "").await.unwrap_err(),
+            SnapshotError::Database("会话缺少标识".into())
+        );
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM workspace_sessions WHERE session_id = ''")
+            .fetch_one(&mut store.conn)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+        assert_eq!(store.load_session("missing").await.unwrap(), None);
         let _ = std::fs::remove_file(&path);
     }
 }

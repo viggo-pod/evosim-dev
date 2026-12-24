@@ -6,9 +6,10 @@ use axum::extract::{Json, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Router, response::IntoResponse};
-use evosim_actions::{compile, Step};
-use evosim_auth::OpAuth;
+use evosim_actions::{compile, impact, submit_steps, Step, WeightedEdge};
+use evosim_auth::{Epoch, OpAuth};
 use evosim_canvas_exchange::{layout_editable, pick_engine, place};
+use evosim_fs_guard::{still_inside, WriteTurn};
 use evosim_grounding::associate;
 use evosim_mcp_gateway::{bind_address, GateError};
 use evosim_ontology::{to_rdf, upgrade_node_index, validate, OntologyObject, SchemaRegistry};
@@ -23,6 +24,7 @@ pub fn router() -> Router {
         .route("/bind", post(check_bind))
         .merge(wave1_router())
         .merge(wave2_router())
+        .merge(wave3_router())
 }
 
 #[derive(Clone)]
@@ -51,6 +53,7 @@ pub fn store_router(store: Store) -> Router {
         .with_state(state)
         .merge(wave1_router())
         .merge(wave2_router())
+        .merge(wave3_router())
 }
 
 /// Ontology upgrade/validate/RDF and RAG association. No database.
@@ -69,6 +72,23 @@ pub fn wave2_router() -> Router {
         .route("/search/path", post(search_path))
         .route("/search/grep", post(search_grep))
         .route("/search/embed", post(search_embed))
+}
+
+#[derive(Clone)]
+struct GuardState {
+    turn: Arc<std::sync::Mutex<WriteTurn>>,
+}
+
+/// Path guard, write turn, epoch fence, impact, and submit steps. No database.
+pub fn wave3_router() -> Router {
+    let state = GuardState { turn: Arc::new(std::sync::Mutex::new(WriteTurn::new())) };
+    Router::new()
+        .route("/guard/inside", post(guard_inside))
+        .route("/guard/turn", post(guard_turn))
+        .route("/auth/fence", post(auth_fence))
+        .route("/impact", post(action_impact))
+        .route("/submit", post(action_submit))
+        .with_state(state)
 }
 
 pub fn listen_allowed(bind: &str, tls: bool) -> Result<(), GateError> {
@@ -528,6 +548,74 @@ async fn search_embed(Json(body): Json<Value>) -> impl IntoResponse {
     (StatusCode::OK, Json(json!({"ok": true, "status": status}))).into_response()
 }
 
+async fn guard_inside(Json(body): Json<Value>) -> impl IntoResponse {
+    let root = body.get("root").and_then(Value::as_str).unwrap_or("");
+    let path = body.get("path").and_then(Value::as_str).unwrap_or("");
+    (StatusCode::OK, Json(json!({"ok": true, "inside": still_inside(root, path)}))).into_response()
+}
+
+async fn guard_turn(State(state): State<GuardState>, Json(body): Json<Value>) -> impl IntoResponse {
+    let op = body.get("op").and_then(Value::as_str).unwrap_or("");
+    let agent = body.get("agent").and_then(Value::as_str).unwrap_or("");
+    let result = {
+        let mut turn = state.turn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match op {
+            "acquire" => turn.acquire(agent),
+            "release" => turn.release(agent),
+            _ => Err("未知操作"),
+        }
+    };
+    match result {
+        Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
+        Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
+    }
+}
+
+async fn auth_fence(Json(body): Json<Value>) -> impl IntoResponse {
+    let current = body.get("current").and_then(Value::as_u64).unwrap_or(0);
+    let grant = body.get("grant").and_then(Value::as_u64).unwrap_or(0);
+    match Epoch::new(current).fence(grant) {
+        Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
+        Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
+    }
+}
+
+async fn action_impact(Json(body): Json<Value>) -> impl IntoResponse {
+    let origin = body.get("origin").and_then(Value::as_str).unwrap_or("");
+    let owned = body
+        .get("edges")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let from = item.get("from").and_then(Value::as_str)?.to_string();
+                    let to = item.get("to").and_then(Value::as_str)?.to_string();
+                    let weight = item.get("weight").and_then(Value::as_i64).unwrap_or(0);
+                    Some((from, to, weight))
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let edges = owned
+        .iter()
+        .map(|(from, to, weight)| WeightedEdge { from: from.as_str(), to: to.as_str(), weight: *weight })
+        .collect::<Vec<_>>();
+    let hits = impact(&edges, origin)
+        .into_iter()
+        .map(|(id, score)| json!({"id": id, "score": score}))
+        .collect::<Vec<_>>();
+    (StatusCode::OK, Json(json!({"ok": true, "hits": hits}))).into_response()
+}
+
+async fn action_submit(Json(body): Json<Value>) -> impl IntoResponse {
+    let schema_ok = body.get("schemaOk").and_then(Value::as_bool).unwrap_or(false);
+    match submit_steps(schema_ok) {
+        Ok(steps) => (StatusCode::OK, Json(json!({"ok": true, "steps": steps}))).into_response(),
+        Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
+    }
+}
+
 fn doc_from(value: &Value) -> Option<Doc> {
     Some(Doc {
         id: value.get("id").and_then(Value::as_str)?.to_string(),
@@ -840,6 +928,73 @@ mod tests {
         assert!(degraded.contains("200"), "{degraded}");
         assert!(degraded.contains("\"ok\":true"), "{degraded}");
         assert!(degraded.contains("\"status\":\"degraded\""), "{degraded}");
+    }
+
+    #[tokio::test]
+    async fn wave3_loopback_guards_turn_fence_impact_and_submit() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router()).await;
+        });
+
+        let inside = exchange(addr, &post_json("/guard/inside", r#"{"root":"design","path":"design/pay.md"}"#)).await;
+        assert!(inside.contains("200"), "{inside}");
+        assert!(inside.contains("\"ok\":true"), "{inside}");
+        assert!(inside.contains("\"inside\":true"), "{inside}");
+
+        let escaped = exchange(
+            addr,
+            &post_json("/guard/inside", r#"{"root":"design","path":"design/../.git/config"}"#),
+        )
+        .await;
+        assert!(escaped.contains("200"), "{escaped}");
+        assert!(escaped.contains("\"ok\":true"), "{escaped}");
+        assert!(escaped.contains("\"inside\":false"), "{escaped}");
+
+        let acquired = exchange(addr, &post_json("/guard/turn", r#"{"op":"acquire","agent":"a"}"#)).await;
+        assert!(acquired.contains("200"), "{acquired}");
+        assert!(acquired.contains("\"ok\":true"), "{acquired}");
+
+        let conflict = exchange(addr, &post_json("/guard/turn", r#"{"op":"acquire","agent":"b"}"#)).await;
+        assert!(conflict.contains("400"), "{conflict}");
+        assert!(conflict.contains("写令牌被占用"), "{conflict}");
+
+        let released = exchange(addr, &post_json("/guard/turn", r#"{"op":"release","agent":"a"}"#)).await;
+        assert!(released.contains("200"), "{released}");
+        let next = exchange(addr, &post_json("/guard/turn", r#"{"op":"acquire","agent":"b"}"#)).await;
+        assert!(next.contains("200"), "{next}");
+
+        let fenced = exchange(addr, &post_json("/auth/fence", r#"{"current":1,"grant":1}"#)).await;
+        assert!(fenced.contains("200"), "{fenced}");
+        assert!(fenced.contains("\"ok\":true"), "{fenced}");
+
+        let retired = exchange(addr, &post_json("/auth/fence", r#"{"current":2,"grant":1}"#)).await;
+        assert!(retired.contains("400"), "{retired}");
+        assert!(retired.contains("纪元已退役"), "{retired}");
+
+        let hits = exchange(
+            addr,
+            &post_json(
+                "/impact",
+                r#"{"origin":"a","edges":[{"from":"a","to":"b","weight":2},{"from":"b","to":"c","weight":3}]}"#,
+            ),
+        )
+        .await;
+        assert!(hits.contains("200"), "{hits}");
+        assert!(hits.contains("\"ok\":true"), "{hits}");
+        assert!(hits.contains("\"id\":\"b\""), "{hits}");
+        assert!(hits.contains("\"score\":2"), "{hits}");
+        assert!(hits.contains("\"id\":\"c\""), "{hits}");
+        assert!(hits.contains("\"score\":5"), "{hits}");
+
+        let rejected = exchange(addr, &post_json("/submit", r#"{"schemaOk":false}"#)).await;
+        assert!(rejected.contains("400"), "{rejected}");
+        assert!(rejected.contains("结构校验失败"), "{rejected}");
+
+        let accepted = exchange(addr, &post_json("/submit", r#"{"schemaOk":true}"#)).await;
+        assert!(accepted.contains("200"), "{accepted}");
+        assert!(accepted.contains("\"steps\":[\"影响范围\",\"结构校验\",\"缺口分析\",\"变化总结\",\"联动报告\"]"), "{accepted}");
     }
 
     fn post_json(path: &str, body: &str) -> String {

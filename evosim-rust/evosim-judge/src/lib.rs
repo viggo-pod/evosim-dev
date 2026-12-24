@@ -121,6 +121,36 @@ pub fn judge_t1(subject: &Subject, all: &[Subject]) -> Judgment {
     }
 }
 
+pub fn judge_t2(subjects: &[Subject], all: &[Subject]) -> Judgment {
+    if subjects.is_empty() {
+        return Judgment {
+            kind: "T2",
+            aggregate: 0.0,
+            verdict: Verdict::Failed,
+            dimensions: Vec::new(),
+            evidence: Vec::new(),
+            note: "没有对象".into(),
+            winner_id: None,
+        };
+    }
+    let mut ranked: Vec<_> = subjects.iter().map(|subject| (subject, judge_t1(subject, all))).collect();
+    ranked.sort_by(|left, right| {
+        right.1.aggregate.total_cmp(&left.1.aggregate).then_with(|| left.0.id.cmp(&right.0.id))
+    });
+    let all_failed = ranked.iter().all(|(_, judged)| judged.verdict == Verdict::Failed);
+    let evidence = ranked.iter().map(|(subject, _)| format!("object:{}", subject.id)).collect();
+    let note = ranked.iter().map(|(subject, _)| subject.id.as_str()).collect::<Vec<_>>().join(" > ");
+    Judgment {
+        kind: "T2",
+        aggregate: ranked[0].1.aggregate,
+        verdict: if all_failed { Verdict::Failed } else { Verdict::Passed },
+        dimensions: Vec::new(),
+        evidence,
+        note,
+        winner_id: Some(ranked[0].0.id.clone()),
+    }
+}
+
 pub fn judge_t3(left: &Subject, right: &Subject, all: &[Subject]) -> Judgment {
     let left_judge = judge_t1(left, all);
     let right_judge = judge_t1(right, all);
@@ -204,5 +234,41 @@ mod tests {
         assert_eq!(check_answers(&[("no", 0.2), ("yes", 0.8)], &["yes", "no"]), Ok(()));
         assert_eq!(check_answers(&[("yes", 1.1)], &["yes"]), Err("概率必须是 0 到 1 的有限数"));
         assert_eq!(check_answers(&[("yes", 1.0)], &["yes", "no"]), Err("选项键不匹配"));
+    }
+
+    #[test]
+    fn t2_ranks_higher_aggregate_then_id_and_rejects_empty() {
+        let weaker = subject("a", "短", &[], None);
+        let stronger = subject("b", "支付网关负责下单后的扣款与对账说明", &["x", "y", "z"], Some("gdd/b.md"));
+        let all = [weaker.clone(), stronger.clone()];
+        let ranked = judge_t2(&[weaker.clone(), stronger.clone()], &all);
+        assert_eq!(ranked.kind, "T2");
+        assert_eq!(ranked.winner_id.as_deref(), Some("b"));
+        assert_eq!(ranked.aggregate, judge_t1(&stronger, &all).aggregate);
+        assert!(ranked.aggregate > judge_t1(&weaker, &all).aggregate);
+        assert_eq!(ranked.verdict, Verdict::Passed);
+        assert!(ranked.dimensions.is_empty());
+        assert_eq!(ranked.evidence, vec!["object:b".to_string(), "object:a".to_string()]);
+        assert_eq!(ranked.note, "b > a");
+
+        let later = subject("b", "支付网关负责下单后的扣款与对账说明", &["x", "y", "z"], Some("gdd/b.md"));
+        let earlier = subject("a", "支付网关负责下单后的扣款与对账说明", &["x", "y", "z"], Some("gdd/a.md"));
+        let tied = [later.clone(), earlier.clone()];
+        let tie = judge_t2(&[later.clone(), earlier.clone()], &tied);
+        assert_eq!(judge_t1(&later, &tied).aggregate, judge_t1(&earlier, &tied).aggregate);
+        assert_eq!(tie.winner_id.as_deref(), Some("a"));
+        assert_eq!(tie.note, "a > b");
+        assert_eq!(tie.evidence, vec!["object:a".to_string(), "object:b".to_string()]);
+        assert_eq!(tie.aggregate, judge_t1(&earlier, &tied).aggregate);
+        assert!(tie.dimensions.is_empty());
+
+        let empty = judge_t2(&[], &[]);
+        assert_eq!(empty.note, "没有对象");
+        assert_eq!(empty.kind, "T2");
+        assert_eq!(empty.aggregate, 0.0);
+        assert_eq!(empty.verdict, Verdict::Failed);
+        assert!(empty.dimensions.is_empty());
+        assert!(empty.evidence.is_empty());
+        assert_eq!(empty.winner_id, None);
     }
 }

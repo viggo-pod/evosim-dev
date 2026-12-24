@@ -137,6 +137,69 @@ fn cosine(left: &[f32], right: &[f32]) -> f32 {
     dot / (left_norm * right_norm)
 }
 
+const EMBEDDING_CACHE_CAP: usize = 500;
+const EMBEDDING_CACHE_TTL_MS: u64 = 3_600_000;
+
+#[derive(Debug)]
+struct CachedEmbedding {
+    key: String,
+    vector: Vec<f32>,
+    stored_ms: u64,
+}
+
+/// Query-embedding LRU: at most 500 entries, each valid for one hour.
+#[derive(Debug)]
+pub struct EmbeddingCache {
+    entries: Vec<CachedEmbedding>,
+}
+
+impl EmbeddingCache {
+    pub fn new() -> Self {
+        Self { entries: Vec::new() }
+    }
+
+    pub fn remember(&mut self, key: &str, vector: &[f32], now_ms: u64) {
+        if key.is_empty() || vector.is_empty() {
+            return;
+        }
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.key == key) {
+            entry.vector = vector.to_vec();
+            entry.stored_ms = now_ms;
+            return;
+        }
+        if self.entries.len() >= EMBEDDING_CACHE_CAP {
+            let oldest = self
+                .entries
+                .iter()
+                .enumerate()
+                .min_by(|(_, left), (_, right)| {
+                    left.stored_ms.cmp(&right.stored_ms).then_with(|| left.key.cmp(&right.key))
+                })
+                .map(|(index, _)| index);
+            if let Some(index) = oldest {
+                self.entries.swap_remove(index);
+            }
+        }
+        self.entries.push(CachedEmbedding {
+            key: key.to_string(),
+            vector: vector.to_vec(),
+            stored_ms: now_ms,
+        });
+    }
+
+    pub fn recall(&self, key: &str, now_ms: u64) -> Option<Vec<f32>> {
+        let entry = self.entries.iter().find(|entry| entry.key == key)?;
+        if now_ms.saturating_sub(entry.stored_ms) >= EMBEDDING_CACHE_TTL_MS {
+            return None;
+        }
+        Some(entry.vector.clone())
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,5 +233,62 @@ mod tests {
         assert_eq!(index.compact(), 1);
         assert!(index.is_empty() == false);
         assert_eq!(index.len(), 1);
+    }
+
+    #[test]
+    fn embedding_cache_expires_at_ttl_and_ignores_empty() {
+        let mut cache = EmbeddingCache::new();
+        assert_eq!(cache.len(), 0);
+        cache.remember("", &[1.0], 1_000);
+        cache.remember("q", &[], 1_000);
+        assert_eq!(cache.len(), 0);
+        cache.remember("q", &[0.5, 1.5], 1_000);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.recall("q", 1_000 + 3_600_000 - 1), Some(vec![0.5, 1.5]));
+        assert_eq!(cache.recall("q", 1_000 + 3_600_000), None);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.recall("missing", 1_000), None);
+    }
+
+    #[test]
+    fn embedding_cache_refresh_replaces_vector_and_stored_time() {
+        let mut cache = EmbeddingCache::new();
+        cache.remember("q", &[1.0], 0);
+        cache.remember("q", &[2.0, 3.0], 2_000_000);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.recall("q", 3_600_000), Some(vec![2.0, 3.0]));
+        assert_eq!(cache.recall("q", 2_000_000 + 3_600_000 - 1), Some(vec![2.0, 3.0]));
+        assert_eq!(cache.recall("q", 2_000_000 + 3_600_000), None);
+        cache.remember("q", &[], 9_000_000);
+        cache.remember("", &[9.0], 9_000_000);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.recall("q", 2_000_000 + 3_600_000), None);
+    }
+
+    #[test]
+    fn embedding_cache_evicts_oldest_of_500() {
+        let mut cache = EmbeddingCache::new();
+        for i in 0..500 {
+            cache.remember(&format!("k{i:04}"), &[i as f32], 1_000 + i as u64);
+        }
+        assert_eq!(cache.len(), 500);
+        cache.remember("k0000", &[9.0], 5_000);
+        assert_eq!(cache.len(), 500);
+        cache.remember("fresh", &[7.0], 5_001);
+        assert_eq!(cache.len(), 500);
+        assert_eq!(cache.recall("k0001", 5_001), None);
+        assert_eq!(cache.recall("k0000", 5_001), Some(vec![9.0]));
+        assert_eq!(cache.recall("k0002", 5_001), Some(vec![2.0]));
+        assert_eq!(cache.recall("fresh", 5_001), Some(vec![7.0]));
+
+        let mut tied = EmbeddingCache::new();
+        for i in 0..500 {
+            tied.remember(&format!("b{i:04}"), &[1.0], 42);
+        }
+        tied.remember("a-new", &[4.0], 42);
+        assert_eq!(tied.len(), 500);
+        assert_eq!(tied.recall("b0000", 42), None);
+        assert_eq!(tied.recall("b0001", 42), Some(vec![1.0]));
+        assert_eq!(tied.recall("a-new", 42), Some(vec![4.0]));
     }
 }

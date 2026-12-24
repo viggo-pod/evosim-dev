@@ -559,6 +559,70 @@ pub fn chunk_route(chunk_type: &str) -> &'static str {
     }
 }
 
+/// True when `path` equals a non-empty prefix, or sits inside that prefix as a folder.
+/// `"vendor"` excepts `"vendor"` and `"vendor/pkg"`, but not `"vendors"`.
+pub fn path_excepted(path: &str, prefixes: &[&str]) -> bool {
+    prefixes.iter().any(|prefix| {
+        if prefix.is_empty() {
+            return false;
+        }
+        path == *prefix || path.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HealthKind {
+    UnsupportedClaim,
+    ContradictedClaim,
+    UngroundedEvidence,
+    AnsweredOpenQuestion,
+    StaleProvenance,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HealthInput<'a> {
+    pub id: &'a str,
+    pub claim: bool,
+    pub contradicted: bool,
+    pub has_source: bool,
+    pub open_question: bool,
+    pub answered: bool,
+    pub revision: u64,
+}
+
+/// First matching health kind per item, then sorted by id.
+/// Priority: answered open question, contradiction, missing source, stale revision,
+/// then a fresh sourced `todo-` claim marked unsupported.
+pub fn health_issues(items: &[HealthInput], current_revision: u64) -> Vec<(String, HealthKind)> {
+    let mut issues = Vec::new();
+    for item in items {
+        let kind = if item.open_question && item.answered {
+            Some(HealthKind::AnsweredOpenQuestion)
+        } else if item.contradicted {
+            Some(HealthKind::ContradictedClaim)
+        } else if item.claim && !item.has_source {
+            Some(HealthKind::UngroundedEvidence)
+        } else if item.claim && item.revision.saturating_add(2) < current_revision {
+            Some(HealthKind::StaleProvenance)
+        } else if item.claim
+            && item.has_source
+            && !item.contradicted
+            && !(item.open_question && item.answered)
+            && item.revision.saturating_add(2) >= current_revision
+            && item.id.starts_with("todo-")
+        {
+            Some(HealthKind::UnsupportedClaim)
+        } else {
+            None
+        };
+        if let Some(kind) = kind {
+            issues.push((item.id.to_string(), kind));
+        }
+    }
+    issues.sort_by(|left, right| left.0.cmp(&right.0));
+    issues
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -765,5 +829,145 @@ mod tests {
         assert_eq!(chunk_route("vector"), "vector");
         assert_eq!(chunk_route("edge"), "graph");
         assert_eq!(chunk_route("other"), "lexical");
+    }
+
+    #[test]
+    fn vendor_prefix_excepts_folder_but_not_vendors() {
+        assert!(path_excepted("vendor/pkg", &["vendor"]));
+        assert!(path_excepted("vendor", &["vendor"]));
+        assert!(!path_excepted("vendors", &["vendor"]));
+        assert!(!path_excepted("vendor/pkg", &[]));
+        assert!(!path_excepted("vendor", &[""]));
+        assert!(!path_excepted("other/vendor", &["vendor"]));
+    }
+
+    #[test]
+    fn answered_open_question_outranks_contradiction() {
+        let items = [HealthInput {
+            id: "q1",
+            claim: true,
+            contradicted: true,
+            has_source: false,
+            open_question: true,
+            answered: true,
+            revision: 1,
+        }];
+        assert_eq!(
+            health_issues(&items, 4),
+            vec![("q1".into(), HealthKind::AnsweredOpenQuestion)]
+        );
+    }
+
+    #[test]
+    fn claim_without_source_is_ungrounded() {
+        let items = [HealthInput {
+            id: "c1",
+            claim: true,
+            contradicted: false,
+            has_source: false,
+            open_question: false,
+            answered: false,
+            revision: 4,
+        }];
+        assert_eq!(
+            health_issues(&items, 4),
+            vec![("c1".into(), HealthKind::UngroundedEvidence)]
+        );
+    }
+
+    #[test]
+    fn revision_one_against_four_is_stale_provenance() {
+        let items = [
+            HealthInput {
+                id: "old",
+                claim: true,
+                contradicted: false,
+                has_source: true,
+                open_question: false,
+                answered: false,
+                revision: 1,
+            },
+            HealthInput {
+                id: "edge",
+                claim: true,
+                contradicted: false,
+                has_source: true,
+                open_question: false,
+                answered: false,
+                revision: 2,
+            },
+        ];
+        assert_eq!(
+            health_issues(&items, 4),
+            vec![("old".into(), HealthKind::StaleProvenance)]
+        );
+    }
+
+    #[test]
+    fn fresh_sourced_todo_claim_is_unsupported() {
+        let items = [
+            HealthInput {
+                id: "todo-pay",
+                claim: true,
+                contradicted: false,
+                has_source: true,
+                open_question: false,
+                answered: false,
+                revision: 4,
+            },
+            HealthInput {
+                id: "pay",
+                claim: true,
+                contradicted: false,
+                has_source: true,
+                open_question: false,
+                answered: false,
+                revision: 4,
+            },
+        ];
+        assert_eq!(
+            health_issues(&items, 4),
+            vec![("todo-pay".into(), HealthKind::UnsupportedClaim)]
+        );
+    }
+
+    #[test]
+    fn health_issues_keep_first_kind_and_sort_by_id() {
+        let items = [
+            HealthInput {
+                id: "z",
+                claim: true,
+                contradicted: true,
+                has_source: true,
+                open_question: false,
+                answered: false,
+                revision: 4,
+            },
+            HealthInput {
+                id: "b",
+                claim: true,
+                contradicted: false,
+                has_source: false,
+                open_question: false,
+                answered: false,
+                revision: 1,
+            },
+            HealthInput {
+                id: "m",
+                claim: false,
+                contradicted: false,
+                has_source: false,
+                open_question: true,
+                answered: false,
+                revision: 1,
+            },
+        ];
+        assert_eq!(
+            health_issues(&items, 4),
+            vec![
+                ("b".into(), HealthKind::UngroundedEvidence),
+                ("z".into(), HealthKind::ContradictedClaim),
+            ]
+        );
     }
 }

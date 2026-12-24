@@ -178,6 +178,84 @@ pub fn still_inside(root: &str, path: &str) -> bool {
     path == root || path.starts_with(&format!("{root}/"))
 }
 
+/// Held folded subtree roots. Equal, ancestor, and descendant roots conflict;
+/// siblings do not.
+pub struct SubtreeLocks {
+    roots: Vec<String>,
+}
+
+impl SubtreeLocks {
+    pub fn new() -> Self {
+        Self { roots: Vec::new() }
+    }
+
+    pub fn lock_root(&mut self, root: &str) -> Result<(), &'static str> {
+        // fold_path does not drop `..` and does not fold it away: fold_path("..")
+        // is ".." (not empty). Emptiness therefore misses a parent hop. Reject a
+        // raw root that contains `..` before folding — that includes a root that
+        // is only dots, such as `..` or `....` — then reject an empty fold and any
+        // folded `..` segment (zero-width characters can hide the hop from the
+        // raw substring check). A lone `.` is also only dots and is not a subtree.
+        if root_is_invalid_subtree(root) {
+            return Err("子树无效");
+        }
+        let folded = fold_path(root);
+        if self.roots.iter().any(|held| subtree_overlap(held, &folded)) {
+            return Err("子树已锁");
+        }
+        self.roots.push(folded);
+        Ok(())
+    }
+
+    pub fn unlock_root(&mut self, root: &str) -> Result<(), &'static str> {
+        let folded = fold_path(root);
+        let Some(index) = self.roots.iter().position(|held| held == &folded) else {
+            return Err("子树未锁");
+        };
+        self.roots.remove(index);
+        Ok(())
+    }
+
+    pub fn held(&self) -> &[String] {
+        &self.roots
+    }
+}
+
+fn root_is_invalid_subtree(root: &str) -> bool {
+    if root.contains("..") || raw_is_only_dots(root) {
+        return true;
+    }
+    let folded = fold_path(root);
+    folded.is_empty() || folded.split('/').any(|segment| segment == ".." || segment_is_only_dots(segment))
+}
+
+fn raw_is_only_dots(root: &str) -> bool {
+    let mut saw_dot = false;
+    for ch in root.chars() {
+        match ch {
+            '.' => saw_dot = true,
+            '/' | '\\' | '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}' => {}
+            _ => return false,
+        }
+    }
+    saw_dot
+}
+
+fn segment_is_only_dots(segment: &str) -> bool {
+    !segment.is_empty() && segment.chars().all(|ch| ch == '.')
+}
+
+fn subtree_overlap(left: &str, right: &str) -> bool {
+    left == right || is_strict_descendant(left, right) || is_strict_descendant(right, left)
+}
+
+fn is_strict_descendant(path: &str, root: &str) -> bool {
+    match path.strip_prefix(root) {
+        Some(rest) => rest.starts_with('/'),
+        None => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,5 +338,43 @@ mod tests {
         assert!(still_inside("design", "design"));
         assert!(!still_inside("design", "design/../.git/config"));
         assert!(!still_inside("design", "/etc/passwd"));
+    }
+
+    #[test]
+    fn subtree_lock_blocks_child_and_parent_but_not_siblings() {
+        let mut locks = SubtreeLocks::new();
+        locks.lock_root("design").unwrap();
+        assert_eq!(locks.lock_root("design/pay"), Err("子树已锁"));
+        assert_eq!(locks.lock_root("design"), Err("子树已锁"));
+        locks.unlock_root("design").unwrap();
+
+        locks.lock_root("design/pay").unwrap();
+        assert_eq!(locks.lock_root("design"), Err("子树已锁"));
+        locks.lock_root("design/order").unwrap();
+        assert_eq!(
+            locks.held(),
+            ["design/pay".to_string(), "design/order".to_string()].as_slice()
+        );
+        locks.unlock_root("DESIGN/PAY").unwrap();
+        assert_eq!(locks.held(), ["design/order".to_string()].as_slice());
+        assert_eq!(locks.unlock_root("design/pay"), Err("子树未锁"));
+    }
+
+    #[test]
+    fn subtree_lock_rejects_empty_and_dotdot() {
+        // fold_path keeps `..` as a segment; it does not drop it or yield empty.
+        assert_eq!(fold_path(""), "");
+        assert_eq!(fold_path(".."), "..");
+        assert_eq!(fold_path("...."), "....");
+        assert_eq!(fold_path("."), ".");
+
+        let mut locks = SubtreeLocks::new();
+        assert_eq!(locks.lock_root(""), Err("子树无效"));
+        assert_eq!(locks.lock_root(".."), Err("子树无效"));
+        assert_eq!(locks.lock_root("...."), Err("子树无效"));
+        assert_eq!(locks.lock_root("."), Err("子树无效"));
+        assert_eq!(locks.lock_root("design/../pay"), Err("子树无效"));
+        assert_eq!(locks.lock_root("///"), Err("子树无效"));
+        assert!(locks.held().is_empty());
     }
 }

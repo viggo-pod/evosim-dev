@@ -309,6 +309,7 @@ dependencies = [
  "evosim-actions",
  "evosim-auth",
  "evosim-canvas-exchange",
+ "evosim-fs-guard",
  "evosim-grounding",
  "evosim-mcp-gateway",
  "evosim-ontology",
