@@ -11,6 +11,14 @@ pub struct Store {
     blockers: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContentIdentity {
+    pub kind: String,
+    pub byte_size: i64,
+    pub sampled_hash: String,
+    pub integrity_hash: String,
+}
+
 impl Store {
     pub async fn open_file(path: &Path) -> Result<Self, SnapshotError> {
         if path.exists() {
@@ -41,6 +49,120 @@ impl Store {
             .fetch_one(&mut self.conn)
             .await
             .map_err(db)
+    }
+
+    pub async fn set_identity(&mut self, object_id: &str, identity: &ContentIdentity) -> Result<(), SnapshotError> {
+        let updated = sqlx::query(
+            "UPDATE objects SET kind = ?, byte_size = ?, sampled_hash = ?, integrity_hash = ? WHERE object_id = ?",
+        )
+        .bind(&identity.kind)
+        .bind(identity.byte_size)
+        .bind(&identity.sampled_hash)
+        .bind(&identity.integrity_hash)
+        .bind(object_id)
+        .execute(&mut self.conn)
+        .await
+        .map_err(db)?;
+        if updated.rows_affected() != 1 {
+            return Err(SnapshotError::Database("对象不存在".to_string()));
+        }
+        Ok(())
+    }
+
+    pub async fn identity(&mut self, object_id: &str) -> Result<Option<ContentIdentity>, SnapshotError> {
+        let row = sqlx::query(
+            "SELECT kind, byte_size, sampled_hash, integrity_hash FROM objects WHERE object_id = ?",
+        )
+        .bind(object_id)
+        .fetch_optional(&mut self.conn)
+        .await
+        .map_err(db)?;
+        let Some(row) = row else { return Ok(None) };
+        Ok(Some(ContentIdentity {
+            kind: row.try_get(0).map_err(db)?,
+            byte_size: row.try_get(1).map_err(db)?,
+            sampled_hash: row.try_get::<Option<String>, _>(2).map_err(db)?.unwrap_or_default(),
+            integrity_hash: row.try_get::<Option<String>, _>(3).map_err(db)?.unwrap_or_default(),
+        }))
+    }
+
+    pub async fn save_grant(&mut self, grant_id: &str, role: &str, epoch: i64, expires_at: i64) -> Result<(), SnapshotError> {
+        sqlx::query(
+            "INSERT INTO grants (grant_id, role, epoch, expires_at) VALUES (?, ?, ?, ?)
+             ON CONFLICT(grant_id) DO UPDATE SET role = excluded.role, epoch = excluded.epoch, expires_at = excluded.expires_at",
+        )
+        .bind(grant_id)
+        .bind(role)
+        .bind(epoch)
+        .bind(expires_at)
+        .execute(&mut self.conn)
+        .await
+        .map_err(db)?;
+        Ok(())
+    }
+
+    pub async fn commit_revision(
+        &mut self,
+        object_id: &str,
+        revision: i64,
+        grant_id: &str,
+        at_ms: i64,
+    ) -> Result<(), SnapshotError> {
+        if grant_id.is_empty() {
+            return Err(SnapshotError::Database("审计落盘失败，请求被拒绝。".to_string()));
+        }
+        let mut tx = self.conn.begin().await.map_err(db)?;
+        let known: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM grants WHERE grant_id = ?")
+            .bind(grant_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
+        let object_exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM objects WHERE object_id = ?")
+            .bind(object_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
+        let accepted = i64::from(known == 1 && object_exists == 1);
+        sqlx::query("INSERT INTO audit_events (grant_id, action, accepted, at_ms) VALUES (?, 'commit', ?, ?)")
+            .bind(grant_id)
+            .bind(accepted)
+            .bind(at_ms)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        if accepted == 1 {
+            sqlx::query("UPDATE objects SET revision = ? WHERE object_id = ?")
+                .bind(revision)
+                .bind(object_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+        }
+        tx.commit().await.map_err(db)?;
+        if accepted == 0 {
+            return Err(SnapshotError::Database("审计落盘失败，请求被拒绝。".to_string()));
+        }
+        Ok(())
+    }
+
+    pub async fn save_run(&mut self, run_id: &str, key: &str, digest: &str, status: &str) -> Result<bool, SnapshotError> {
+        let existing: Option<(String,)> = sqlx::query_as("SELECT digest FROM workflow_runs WHERE idempotency_key = ?")
+            .bind(key)
+            .fetch_optional(&mut self.conn)
+            .await
+            .map_err(db)?;
+        if let Some((found,)) = existing {
+            return if found == digest { Ok(true) } else { Err(SnapshotError::Database("摘要不一致".to_string())) };
+        }
+        sqlx::query("INSERT INTO workflow_runs (run_id, idempotency_key, digest, status) VALUES (?, ?, ?, ?)")
+            .bind(run_id)
+            .bind(key)
+            .bind(digest)
+            .bind(status)
+            .execute(&mut self.conn)
+            .await
+            .map_err(db)?;
+        Ok(false)
     }
 
     pub fn set_blockers(&mut self, active: &[&str]) {
@@ -331,6 +453,57 @@ mod tests {
         .unwrap();
         assert_eq!(tables, 3);
         drop(store);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn identity_audit_and_runs_use_the_migrated_tables() {
+        let path = dest("rows");
+        let mut store = Store::open_file(&path).await.unwrap();
+        store.replace_docs(&[("pay", "支付", "支付网关")]).await.unwrap();
+        store
+            .set_identity(
+                "pay",
+                &ContentIdentity {
+                    kind: "Markdown".into(),
+                    byte_size: 3,
+                    sampled_hash: "abc".into(),
+                    integrity_hash: "abc".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let stored = store.identity("pay").await.unwrap().unwrap();
+        assert_eq!(stored.kind, "Markdown");
+        assert_eq!(stored.integrity_hash, "abc");
+
+        let before = store.commit_revision("pay", 2, "", 1).await.unwrap_err();
+        assert_eq!(before, SnapshotError::Database("审计落盘失败，请求被拒绝。".into()));
+        store.save_grant("dev", "developer", 1, 9).await.unwrap();
+        store.commit_revision("pay", 2, "dev", 2).await.unwrap();
+        let revision: i64 = sqlx::query_scalar("SELECT revision FROM objects WHERE object_id = 'pay'")
+            .fetch_one(&mut store.conn)
+            .await
+            .unwrap();
+        assert_eq!(revision, 2);
+        store.commit_revision("pay", 9, "stranger", 3).await.unwrap_err();
+        let unchanged: i64 = sqlx::query_scalar("SELECT revision FROM objects WHERE object_id = 'pay'")
+            .fetch_one(&mut store.conn)
+            .await
+            .unwrap();
+        assert_eq!(unchanged, 2);
+        let rejected: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_events WHERE accepted = 0")
+            .fetch_one(&mut store.conn)
+            .await
+            .unwrap();
+        assert_eq!(rejected, 1);
+
+        assert!(!store.save_run("run:pay", "pay", "abc", "success").await.unwrap());
+        assert!(store.save_run("run:pay", "pay", "abc", "success").await.unwrap());
+        assert_eq!(
+            store.save_run("run:other", "pay", "zzz", "success").await.unwrap_err(),
+            SnapshotError::Database("摘要不一致".into())
+        );
         let _ = std::fs::remove_file(&path);
     }
 }
