@@ -1336,14 +1336,14 @@ mod tests {
         std::fs::write(&target, b"not-a-database").unwrap();
         let link = dest("link");
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        assert_eq!(
-            Store::open_file(&link).await.unwrap_err(),
-            SnapshotError::Database("拒绝符号链接数据库".into())
-        );
-        assert_eq!(
-            Store::open_existing(&link).await.unwrap_err(),
-            SnapshotError::Database("拒绝符号链接数据库".into())
-        );
+        match Store::open_file(&link).await {
+            Err(error) => assert_eq!(error, SnapshotError::Database("拒绝符号链接数据库".into())),
+            Ok(_) => panic!("符号链接不应打开"),
+        }
+        match Store::open_existing(&link).await {
+            Err(error) => assert_eq!(error, SnapshotError::Database("拒绝符号链接数据库".into())),
+            Ok(_) => panic!("符号链接不应打开"),
+        }
         let _ = std::fs::remove_file(&link);
         let _ = std::fs::remove_file(&target);
     }
