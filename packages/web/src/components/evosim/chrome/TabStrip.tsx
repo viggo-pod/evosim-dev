@@ -1,5 +1,5 @@
 import { Pin, Plus, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { AccessSheet } from "@/components/evosim/chrome/AccessSheet";
 import { EngineSheet } from "@/components/evosim/chrome/EngineSheet";
 import { t } from "@/lib/evosim/i18n";
@@ -16,16 +16,6 @@ export function TabStrip() {
   const reorder = useEvosim((state) => state.reorderTabs);
   const [dragId, setDragId] = useState<string | null>(null);
   const [panel, setPanel] = useState<"access" | "engine" | null>(null);
-
-  useEffect(() => {
-    return useEvosim.subscribe((state) => {
-      if (typeof sessionStorage === "undefined") return;
-      sessionStorage.setItem(
-        "evosim.tabs",
-        JSON.stringify({ tabs: state.tabs, activeTabId: state.activeTabId }),
-      );
-    });
-  }, []);
 
   return (
     <div className="relative">
