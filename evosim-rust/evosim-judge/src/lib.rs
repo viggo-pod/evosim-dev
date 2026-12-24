@@ -1,15 +1,208 @@
-//! Judge decision boundary. No host framework.
+//! Rule-layer T1/T3 judgments. An external model may explain, but it cannot change the score.
 
-pub fn layer() -> &'static str {
-    "evosim-judge"
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Passed,
+    PassedWithWarnings,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dimension {
+    pub id: &'static str,
+    pub score: i64,
+    pub reason: String,
+    pub evidence: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Judgment {
+    pub kind: &'static str,
+    pub aggregate: f64,
+    pub verdict: Verdict,
+    pub dimensions: Vec<Dimension>,
+    pub evidence: Vec<String>,
+    pub note: String,
+    pub winner_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Subject {
+    pub id: String,
+    pub title: String,
+    pub summary: String,
+    pub targets: Vec<String>,
+    pub source: Option<String>,
+}
+
+pub trait DecisionBackend {
+    fn complete(&self, prompt: &str) -> Option<String>;
+}
+
+pub struct RuleBackend;
+
+impl DecisionBackend for RuleBackend {
+    fn complete(&self, _prompt: &str) -> Option<String> {
+        None
+    }
+}
+
+pub fn quality_gate(aggregate: f64, scores: &[i64]) -> Verdict {
+    if !(aggregate >= 75.0) || scores.iter().any(|score| *score < 40) {
+        return Verdict::Failed;
+    }
+    if scores.iter().any(|score| *score < 60) {
+        return Verdict::PassedWithWarnings;
+    }
+    Verdict::Passed
+}
+
+pub fn check_answers(answer: &[(&str, f64)], expected: &[&str]) -> Result<(), &'static str> {
+    let mut keys: Vec<&str> = answer.iter().map(|(key, _)| *key).collect();
+    let mut wanted = expected.to_vec();
+    keys.sort_unstable();
+    wanted.sort_unstable();
+    if keys != wanted {
+        return Err("选项键不匹配");
+    }
+    for (_, value) in answer {
+        if !value.is_finite() || *value < 0.0 || *value > 1.0 {
+            return Err("概率必须是 0 到 1 的有限数");
+        }
+    }
+    Ok(())
+}
+
+pub fn judge_t1(subject: &Subject, all: &[Subject]) -> Judgment {
+    let incoming = all.iter().filter(|item| item.targets.iter().any(|target| target == &subject.id)).count();
+    let links = subject.targets.len() + incoming;
+    let summary = subject.summary.trim();
+    let summary_len = summary.chars().count();
+    let completeness = if summary_len >= 24 { 88 } else if summary_len >= 12 { 76 } else if summary_len >= 4 { 52 } else { 20 };
+    let linkage = if links >= 3 { 90 } else if links == 2 { 70 } else if links == 1 { 58 } else { 20 };
+    let trace = if subject.source.is_some() { 86 } else { 25 };
+    let dimensions = vec![
+        Dimension {
+            id: "completeness",
+            score: completeness,
+            reason: if summary.is_empty() { "没有摘要".into() } else { "摘要可核对".into() },
+            evidence: vec![format!("object:{}", subject.id), "field:summary".into()],
+        },
+        Dimension {
+            id: "linkage",
+            score: linkage,
+            reason: if links == 0 { "没有关系".into() } else { format!("关联 {links} 条") },
+            evidence: vec![format!("object:{}", subject.id), "field:relations".into()],
+        },
+        Dimension {
+            id: "trace",
+            score: trace,
+            reason: match &subject.source {
+                Some(source) => format!("来源 {source}"),
+                None => "没有来源文件".into(),
+            },
+            evidence: vec![
+                format!("object:{}", subject.id),
+                subject.source.as_ref().map(|source| format!("file:{source}")).unwrap_or_else(|| "field:source".into()),
+            ],
+        },
+    ];
+    let aggregate = round3(dimensions.iter().map(|item| item.score as f64).sum::<f64>() / dimensions.len() as f64);
+    let verdict = quality_gate(aggregate, &dimensions.iter().map(|item| item.score).collect::<Vec<_>>());
+    let evidence = dimensions.iter().flat_map(|item| item.evidence.clone()).collect();
+    Judgment {
+        kind: "T1",
+        aggregate,
+        verdict,
+        dimensions,
+        evidence,
+        note: "规则层评分。解释只转述因子，不改分数。".into(),
+        winner_id: None,
+    }
+}
+
+pub fn judge_t3(left: &Subject, right: &Subject, all: &[Subject]) -> Judgment {
+    let left_judge = judge_t1(left, all);
+    let right_judge = judge_t1(right, all);
+    let right_wins = right_judge.aggregate > left_judge.aggregate;
+    let winner_id = if right_wins { right.id.clone() } else { left.id.clone() };
+    let winner_title = if right_wins { &right.title } else { &left.title };
+    Judgment {
+        kind: "T3",
+        aggregate: left_judge.aggregate.max(right_judge.aggregate),
+        verdict: if left_judge.verdict == Verdict::Failed && right_judge.verdict == Verdict::Failed {
+            Verdict::Failed
+        } else {
+            Verdict::Passed
+        },
+        dimensions: Vec::new(),
+        evidence: vec![format!("object:{}", left.id), format!("object:{}", right.id)],
+        note: format!("{winner_title} 更高，{} 对 {}", left_judge.aggregate, right_judge.aggregate),
+        winner_id: Some(winner_id),
+    }
+}
+
+pub fn explain(judgment: &Judgment, backend: &dyn DecisionBackend) -> String {
+    backend.complete(&judgment.note).unwrap_or_else(|| judgment.note.clone())
+}
+
+fn round3(value: f64) -> f64 {
+    (value * 1000.0).round() / 1000.0
 }
 
 #[cfg(test)]
 mod tests {
-    use super::layer;
+    use super::*;
+
+    fn subject(id: &str, summary: &str, targets: &[&str], source: Option<&str>) -> Subject {
+        Subject {
+            id: id.into(),
+            title: id.into(),
+            summary: summary.into(),
+            targets: targets.iter().map(|item| (*item).to_string()).collect(),
+            source: source.map(str::to_string),
+        }
+    }
+
+    struct Loud;
+
+    impl DecisionBackend for Loud {
+        fn complete(&self, _prompt: &str) -> Option<String> {
+            Some("模型想把分数改成 100".into())
+        }
+    }
 
     #[test]
-    fn names_itself() {
-        assert_eq!(layer(), "evosim-judge");
+    fn gate_boundaries_and_t1_evidence() {
+        assert_eq!(quality_gate(75.0, &[60, 60, 60]), Verdict::Passed);
+        assert_eq!(quality_gate(75.0, &[40, 90, 90]), Verdict::PassedWithWarnings);
+        assert_eq!(quality_gate(75.0, &[39, 100, 100]), Verdict::Failed);
+        assert_eq!(quality_gate(74.999, &[90, 90, 90]), Verdict::Failed);
+
+        let strong = subject("pay", "支付网关负责下单后的扣款与对账说明", &["order", "ledger", "risk"], Some("gdd/pay.md"));
+        let judged = judge_t1(&strong, &[strong.clone()]);
+        assert_eq!(judged.verdict, Verdict::Passed);
+        assert_eq!(judged.aggregate, 84.0);
+        assert!(judged.evidence.iter().any(|item| item == "file:gdd/pay.md"));
+        assert_eq!(explain(&judged, &Loud).contains("100"), true);
+        assert_eq!(judged.aggregate, 84.0);
+
+        let thin = subject("thin", "短", &[], None);
+        assert_eq!(judge_t1(&thin, &[thin.clone()]).verdict, Verdict::Failed);
+    }
+
+    #[test]
+    fn pairwise_keeps_the_higher_side_and_answers_stay_in_range() {
+        let left = subject("left", "支付网关负责下单后的扣款与对账说明", &[], None);
+        let right = subject("right", "支付网关负责下单后的扣款与对账说明", &["a", "b", "c"], Some("gdd/right.md"));
+        let all = [left.clone(), right.clone()];
+        let compared = judge_t3(&left, &right, &all);
+        assert_eq!(compared.winner_id.as_deref(), Some("right"));
+        assert_eq!(compared.kind, "T3");
+        assert!(compared.dimensions.is_empty());
+
+        assert_eq!(check_answers(&[("no", 0.2), ("yes", 0.8)], &["yes", "no"]), Ok(()));
+        assert_eq!(check_answers(&[("yes", 1.1)], &["yes"]), Err("概率必须是 0 到 1 的有限数"));
+        assert_eq!(check_answers(&[("yes", 1.0)], &["yes", "no"]), Err("选项键不匹配"));
     }
 }
