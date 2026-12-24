@@ -35,6 +35,8 @@ pub fn store_router(store: Store) -> Router {
         .route("/db/file", post(db_file))
         .route("/db/commit", post(db_commit))
         .route("/db/run", post(db_run))
+        .route("/db/run/interrupt", post(db_interrupt))
+        .route("/db/run/resume", post(db_resume))
         .with_state(state)
 }
 
@@ -134,8 +136,27 @@ async fn db_run(State(state): State<AppState>, Json(body): Json<Value>) -> impl 
         Err(reason) => return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
     };
     let mut store = state.store.lock().await;
-    match store.save_run(&format!("run:{key}"), key, digest, "pending").await {
+    match store.save_compiled_run(&format!("run:{key}"), key, digest, &order).await {
         Ok(reused) => (StatusCode::OK, Json(json!({"ok": true, "reused": reused, "order": order}))).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
+    }
+}
+
+async fn db_interrupt(State(state): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
+    let key = body.get("key").and_then(Value::as_str).unwrap_or("");
+    let after = body.get("after").and_then(Value::as_str).unwrap_or("");
+    let mut store = state.store.lock().await;
+    match store.interrupt_run(key, after).await {
+        Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
+    }
+}
+
+async fn db_resume(State(state): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
+    let key = body.get("key").and_then(Value::as_str).unwrap_or("");
+    let mut store = state.store.lock().await;
+    match store.resume_run(key).await {
+        Ok(ran) => (StatusCode::OK, Json(json!({"ok": true, "ran": ran}))).into_response(),
         Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
     }
 }
@@ -335,6 +356,10 @@ mod tests {
         )
         .await;
         assert!(cycle.contains("工作流存在环"), "{cycle}");
+        let paused = exchange(addr, &post_json("/db/run/interrupt", r#"{"key":"pay","after":"a"}"#)).await;
+        assert!(paused.contains("200"), "{paused}");
+        let resumed = exchange(addr, &post_json("/db/run/resume", r#"{"key":"pay"}"#)).await;
+        assert!(resumed.contains("\"ran\":[\"b\",\"c\"]"), "{resumed}");
         let _ = std::fs::remove_file(&path);
     }
 

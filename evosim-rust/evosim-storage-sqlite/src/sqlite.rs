@@ -174,6 +174,125 @@ impl Store {
         Ok(false)
     }
 
+    pub async fn save_compiled_run(
+        &mut self,
+        run_id: &str,
+        key: &str,
+        digest: &str,
+        order: &[String],
+    ) -> Result<bool, SnapshotError> {
+        let existing: Option<(String,)> = sqlx::query_as("SELECT digest FROM workflow_runs WHERE idempotency_key = ?")
+            .bind(key)
+            .fetch_optional(&mut self.conn)
+            .await
+            .map_err(db)?;
+        if let Some((found,)) = existing {
+            return if found == digest { Ok(true) } else { Err(SnapshotError::Database("摘要不一致".to_string())) };
+        }
+        let mut tx = self.conn.begin().await.map_err(db)?;
+        sqlx::query("INSERT INTO workflow_runs (run_id, idempotency_key, digest, status) VALUES (?, ?, ?, 'pending')")
+            .bind(run_id)
+            .bind(key)
+            .bind(digest)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        for (position, step_id) in order.iter().enumerate() {
+            sqlx::query("INSERT INTO workflow_steps (run_id, position, step_id, status) VALUES (?, ?, ?, 'pending')")
+                .bind(run_id)
+                .bind(position as i64)
+                .bind(step_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+        }
+        tx.commit().await.map_err(db)?;
+        Ok(false)
+    }
+
+    pub async fn interrupt_run(&mut self, key: &str, after_id: &str) -> Result<(), SnapshotError> {
+        let Some(run_id) = self.run_id_for(key).await? else {
+            return Err(SnapshotError::Database("没有这个运行".to_string()));
+        };
+        let steps = self.step_rows(&run_id).await?;
+        let Some(index) = steps.iter().position(|(_, step_id, _)| step_id == after_id) else {
+            return Ok(());
+        };
+        let mut tx = self.conn.begin().await.map_err(db)?;
+        for (position, _, _) in steps.iter().take(index + 1) {
+            sqlx::query("UPDATE workflow_steps SET status = 'success' WHERE run_id = ? AND position = ?")
+                .bind(&run_id)
+                .bind(position)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+        }
+        if let Some((position, _, _)) = steps.get(index + 1) {
+            sqlx::query("UPDATE workflow_steps SET status = 'failed' WHERE run_id = ? AND position = ?")
+                .bind(&run_id)
+                .bind(position)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+        }
+        sqlx::query("UPDATE workflow_runs SET status = 'interrupted' WHERE run_id = ?")
+            .bind(&run_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        tx.commit().await.map_err(db)?;
+        Ok(())
+    }
+
+    pub async fn resume_run(&mut self, key: &str) -> Result<Vec<String>, SnapshotError> {
+        let Some(run_id) = self.run_id_for(key).await? else {
+            return Err(SnapshotError::Database("没有这个运行".to_string()));
+        };
+        let steps = self.step_rows(&run_id).await?;
+        let mut ran = Vec::new();
+        let mut tx = self.conn.begin().await.map_err(db)?;
+        for (position, step_id, status) in &steps {
+            if status == "success" {
+                continue;
+            }
+            sqlx::query("UPDATE workflow_steps SET status = 'success' WHERE run_id = ? AND position = ?")
+                .bind(&run_id)
+                .bind(position)
+                .execute(&mut *tx)
+                .await
+                .map_err(db)?;
+            ran.push(step_id.clone());
+        }
+        sqlx::query("UPDATE workflow_runs SET status = 'success' WHERE run_id = ?")
+            .bind(&run_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db)?;
+        tx.commit().await.map_err(db)?;
+        Ok(ran)
+    }
+
+    async fn run_id_for(&mut self, key: &str) -> Result<Option<String>, SnapshotError> {
+        sqlx::query_scalar("SELECT run_id FROM workflow_runs WHERE idempotency_key = ?")
+            .bind(key)
+            .fetch_optional(&mut self.conn)
+            .await
+            .map_err(db)
+    }
+
+    async fn step_rows(&mut self, run_id: &str) -> Result<Vec<(i64, String, String)>, SnapshotError> {
+        let rows = sqlx::query("SELECT position, step_id, status FROM workflow_steps WHERE run_id = ? ORDER BY position")
+            .bind(run_id)
+            .fetch_all(&mut self.conn)
+            .await
+            .map_err(db)?;
+        let mut steps = Vec::with_capacity(rows.len());
+        for row in rows {
+            steps.push((row.try_get(0).map_err(db)?, row.try_get(1).map_err(db)?, row.try_get(2).map_err(db)?));
+        }
+        Ok(steps)
+    }
+
     pub async fn bind_file(&mut self, object_id: &str, path: &str, bytes: &[u8]) -> Result<(), SnapshotError> {
         if let Some(reason) = protection_reason(path) {
             return Err(SnapshotError::Database(reason));
@@ -355,12 +474,23 @@ const MIGRATION_5: [&str; 1] = [
     )",
 ];
 
-const MIGRATIONS: [&'static [&'static str]; 5] = [
+const MIGRATION_6: [&str; 1] = [
+    "CREATE TABLE workflow_steps (
+        run_id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        step_id TEXT NOT NULL,
+        status TEXT NOT NULL,
+        PRIMARY KEY (run_id, position)
+    )",
+];
+
+const MIGRATIONS: [&'static [&'static str]; 6] = [
     &MIGRATION_1,
     &MIGRATION_2,
     &MIGRATION_3,
     &MIGRATION_4,
     &MIGRATION_5,
+    &MIGRATION_6,
 ];
 
 async fn migrate(conn: &mut SqliteConnection) -> Result<(), SnapshotError> {
@@ -537,10 +667,10 @@ mod tests {
     async fn migrations_apply_once_and_reject_a_newer_database() {
         let path = dest("mig");
         let mut store = Store::open_file(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 5);
+        assert_eq!(store.schema_version().await.unwrap(), 6);
         drop(store);
         let mut again = Store::open_existing(&path).await.unwrap();
-        assert_eq!(again.schema_version().await.unwrap(), 5);
+        assert_eq!(again.schema_version().await.unwrap(), 6);
         drop(again);
         let options = SqliteConnectOptions::from_str(&format!("sqlite:{}", path.display())).unwrap();
         let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
@@ -581,7 +711,7 @@ mod tests {
         drop(conn);
 
         let mut store = Store::open_existing(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 5);
+        assert_eq!(store.schema_version().await.unwrap(), 6);
         let row: (String, i64, String) = sqlx::query_as("SELECT title, revision, kind FROM objects WHERE object_id = 'pay'")
             .fetch_one(&mut store.conn)
             .await
@@ -698,6 +828,26 @@ mod tests {
         assert!(store.search_text("没有这个词").await.unwrap().is_empty());
         let blocked = store.bind_file("pay", "AGENTS.md", b"pay").await.unwrap_err();
         assert!(matches!(blocked, SnapshotError::Database(reason) if reason.contains("受保护")));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn interrupt_then_resume_only_the_remaining_steps() {
+        let path = dest("run");
+        let mut store = Store::open_file(&path).await.unwrap();
+        let order = vec!["a".into(), "b".into(), "c".into()];
+        assert!(!store.save_compiled_run("run:pay", "pay", "abc", &order).await.unwrap());
+        assert!(store.save_compiled_run("run:pay", "pay", "abc", &order).await.unwrap());
+        assert_eq!(
+            store.save_compiled_run("run:other", "pay", "zzz", &order).await.unwrap_err(),
+            SnapshotError::Database("摘要不一致".into())
+        );
+        store.interrupt_run("pay", "a").await.unwrap();
+        assert_eq!(store.resume_run("pay").await.unwrap(), vec!["b".to_string(), "c".to_string()]);
+        assert_eq!(
+            store.resume_run("missing").await.unwrap_err(),
+            SnapshotError::Database("没有这个运行".into())
+        );
         let _ = std::fs::remove_file(&path);
     }
 }
