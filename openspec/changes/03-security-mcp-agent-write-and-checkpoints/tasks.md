@@ -27,3 +27,12 @@
 - [ ] 4.2 执行 **TC-06** 与 `evosim-fs-guard` 单测：验证 `conflict_name` 扩展名/点文件/目录处理、`Precondition` 过期返回 `Stale`、Unicode 不可见字符/8.3 短名/符号链接绕过保护路径被全部拒绝、多 CLI 子树锁与 2 次失败降级。
 - [ ] 4.3 执行 **TC-17（C16）** 与 `evosim-auth`/`evosim-mcp-gateway` 单测：验证访客检索零泄漏、`authority_epoch` 围栏、审计写入失败 Fail-Closed、wildcard/无 TLS 非 loopback 启动拒服。
 - [ ] 4.4 执行 **TC-20（B8-B9）** 与 **TC-22（B11）** 测试：验证 13 类 blocker 阻断快照、`VACUUM INTO` 后 FTS5 对齐断言、前端/后端 n 步回退与越界/漂移拦截、`/admin` 多模型与加密 BYOK。
+
+## 5. 评审回填（未闭合，本 Change 不可归档）
+
+- [ ] 5.1 子树锁之外补 `merge-queue.json`、worktree，以及冲突副本落盘。
+- [ ] 5.2 审计表写入失败时，已认证请求必须拒绝，不能只在纪元和裁剪上通过。
+- [ ] 5.3 在现有绑定和限流之上实现 MCP 会话池。没有传输层之前，不得勾掉 Dual-Mode MCP。
+- [ ] 5.4 五步提交必须逐步执行。结构校验失败时停住是对的，成功路径还没有。
+- [ ] 5.5 快照补维护锁，并拒绝符号链接数据库。
+

@@ -18,6 +18,10 @@
 - **依赖标记**：`Depends:` 后列前置任务 ID（如 `W0-01`）或前置 Wave
 - **关联标识**：每项显式绑定 `Change`（`01-..` 至 `05-..`）、`Capability`、`ADR`（`ADR-0001..0008`）、`Feature`（`F2-F10`/`A1-A5`/`B3`/`B8-B12`/`C1-C4`/`C13-C19`/`RBAC`/`LLM-as-Judge T1-T3`）及经一手核验的四仓源码锚点
 
+## 归档判定（2026-12-24）
+
+五个 OpenSpec Change 均不可归档。`openspec` 命令不在当前环境。`scripts/openspec-strict-check.mjs` 只通过了结构检查。`openspec/specs/` 尚未同步 capability 规格。判定记录见 [openspec/changes/archive/README.md](openspec/changes/archive/README.md)。下面各 Wave 的「评审回填」是对照清单后仍未闭合的增量，不把已有内核行为勾成完成。
+
 ---
 
 ## Wave 0：规格基线、许可合规与 Rust/Web 工程骨架（Spec & Compliance Baseline）
@@ -39,6 +43,14 @@
   - 安装经核验的 MIT 包 `@tagspaces/tagspaces-common@4.8.9`、`@tagspaces/tagspaces-search@4.9.3`，并在前端「关于 / 设置」页挂接 AGPL-3.0 §13 `Corresponding Source` 源码获取入口。
 - [ ] `W0-05` `[P1]` **2.x 四项策略扩展接口契约冻结** · `Change: 02, 04, 05` · `ADR: ADR-0002, ADR-0008` · `Feature: F9, F3, F5, F4, C1` · `Depends: W0-03, W0-04`
   - 冻结 `LayoutStrategy`、`SearchStrategy`、`AgentStrategy`、`WorkflowStepStrategy` 接口签名与 `ts-rs 12` 跨端类型导出流水线（2.x 仅提供默认实现，5.x `C1` 落地扩展）。
+
+### 评审回填（未闭合，阻止把 Wave 0 当成已归档）
+
+- [ ] `W0-R1` `cargo-deny` 必须在 CI 里实际执行，不能只提交 `deny.toml`。
+- [ ] `W0-R2` 安装 `openspec` 后跑通 `openspec validate --all --strict`。本地结构脚本不能代替它。
+- [ ] `W0-R3` `lancedb`、`rmcp`、`ts-rs`、`schemars` 已写在 workspace 依赖里，但没有任何 crate 引用。要么接入，要么从清单里标明未接入。
+- [ ] `W0-R4` 安装并锁定 `@tagspaces/tagspaces-common@4.8.9` 与 `@tagspaces/tagspaces-search@4.9.3`，锁文件不得出现 `@tagspacespro/*`。
+- [ ] `W0-R5` 给 `cargo-deny` 和零污染扫描补一条故意写入禁词后必须失败的负例，测完删除。
 
 ---
 
@@ -65,6 +77,13 @@
 - [ ] `W1-05` `[P1]` **实现外部 RAG 文档回溯图谱关联高亮管线（C18）** · `Change: 01-foundation-ontology-vdfs-and-tags` · `ADR: ADR-0003, ADR-0008` · `Feature: C18` · `Depends: W1-03, W2-03`
   - 适配 `knovum`: `src-tauri/src/spaces/agent_mcp_server/query/search.rs:116-144`（`enrich_search_response(include_objects)`）与 `src-tauri/crates/spaces-knowledge/src/retrieval/related/`（`retrieval::related::list`），实现外部 RAG 命中文档 → 互索引/概念对齐 → 本体对象清单 → 画布逐跳高亮；无关联明确提示不做空高亮。
 
+### 评审回填（未闭合）
+
+- [ ] `W1-R1` RDF 往返目前只接受本仓库写出的约束子集，不能当作通用 OWL 解析器勾完。
+- [ ] `W1-R2` 标签库是按契约重写的，不是 `taglibrary-utils.ts` 原文移植，也没有调用 macOS `xattr`。
+- [ ] `W1-R3` `POST /rag` 能返回关联或「无关联」，画布节点还没有逐跳高亮。
+- [ ] `W1-R4` 引用重绑只比较整文件哈希，没有绑到文本块或代码块。
+
 ---
 
 ## Wave 2：多模态画布、15 种布局、四合一/三合一搜索与多窗口（Canvas, Layout, Search & Windowing）
@@ -90,6 +109,13 @@
 - [ ] `W2-05` `[P1]` **实现浏览器式多任务窗口（F10）与 ⌘K 全局命令面板（B12）** · `Change: 02-multimodal-canvas-layout-and-search` · `ADR: ADR-0008` · `Feature: F10, B12` · `Depends: W2-01, W2-03`
   - 实现标签页拖拽/固定/中键关闭、标签拖出独立子窗口与会话自动恢复（参考 `cherry-studio` #4 + `gloomberb` #11 + `tagspaces` `TS.BroadcastMessage` / `utils-io.ts:L1128`）。
   - Adapt `mind-map`: `simple-mind-map/src/core/command/KeyCommand.js:L4-L248`（`editNodeClassList` 输入焦点白名单防劫持、`save`/`restore` 快捷键栈）与 `simple-mind-map/src/plugins/Search.js:L12-L325`（只读态高亮游标）集成至 `⌘K` 命令面板（`layout`/`search`/`goto`/`export`/`help`）并与 `knovum` `search_structure_global` 对接。
+
+### 评审回填（未闭合）
+
+- [ ] `W2-R1` `pick_engine(1000)` 只返回字符串 `cytoscape`，没有加载 Cytoscape.js，也不能在 1000 节点下保持视口。
+- [ ] `W2-R2` `EmbeddingCache` 是 500 条、1 小时的内存缓存，不是 LanceDB。无密钥降级已有，文件监听增量没有。
+- [ ] `W2-R3` `workspace_sessions` 已能存标签 JSON（schema 11），浏览器标签还没有读写这张表。
+- [ ] `W2-R4` 没有独立操作系统窗口。中键关闭和固定标签不可拆只在纯函数里。
 
 ---
 
@@ -121,6 +147,14 @@
   - Direct Port `tagspaces` Core: `src/renderer/services/secure-crypto.ts:L157-L250`（PBKDF2 600k + AES-256-GCM 及 CBC-HMAC 降级）与 `src/renderer/services/export-import-validators.ts:L129-L144,L303-L368`（`locationsHaveCredentials`、`evaluatePasswordStrength`）。
   - 实现按租户隔离的服务端多模型注册表、`/admin` 管理面板（按 RBAC 开放，管理模型/配额/访问码/可观测）与 BYOK（OpenAI 兼容自定义端点），参考 `knovum` `RequestedModelTarget`（`spaces/actions/mod.rs:193-212`）。
 
+### 评审回填（未闭合）
+
+- [ ] `W3-R1` 写令牌、`still_inside`、子树锁已有。没有 `merge-queue.json`、worktree，也没有把冲突副本写到磁盘。
+- [ ] `W3-R2` 纪元围栏和分钟级审计裁剪已有。审计写入失败还不会阻断已经通过认证的请求。
+- [ ] `W3-R3` MCP 只有绑定、TLS 和内存限流。没有会话池、OAuth，也没有真实 MCP 传输。
+- [ ] `W3-R4` `submit_steps` 在结构不合法时返回「结构校验失败」，后面四步并没有执行。
+- [ ] `W3-R5` 快照有 13 个 blocker 和 `VACUUM INTO`。没有四把维护锁，也没有拒绝符号链接数据库。
+
 ---
 
 ## Wave 4：编排引擎、确定性推演、动作闭环、质量追溯与 LLM-as-Judge（Orchestration, Simulation & Judge）
@@ -148,6 +182,13 @@
   - 结合 `tagspaces` Core `zodObjects.ts:L19-L104`（`getZodDescription` / `getZodTags` 图片不良输入结构化解析）、`mind-map` `Fishbone.js:L9-L567`（因果鱼骨根因图）、`knovum` `health.rs` + `citations/mod.rs` + `run_tools.rs`（`include_events` / `after_sequence`）与 `spacedrive` Fail-Closed 审计日志，实现不良结果/图片反推根因高亮与「越用越准 / 越用越脏」图谱更新质量审计。
   - 实现 C15 前端双视图切换：主选 Trajectory 轨迹视图（`thinkingDetail` + 工具/本体访问日志 + 虚拟滚动）+ 备选因果决策链视图（`CAUSED`/`INFLUENCED`/`PRECEDENT_FOR`）+ 图谱脉冲路径回放。
 
+### 评审回填（未闭合）
+
+- [ ] `W4-R1` `judge_t2` 只按规则分排序。没有嵌入层，也没有 LLM 后端。
+- [ ] `W4-R2` `impact` 只沿下游走一次并取路径权重和。没有节拍回放，孤立节点的空报告也没有产品入口。
+- [ ] `W4-R3` `/btw` 会生成 `close-gap` 动作，`health_issues` 能分类。结果不回写本体，也没有 `assignedTo` / `priority` / `dueDate`。
+- [ ] `W4-R4` 没有 n8n，也没有 `POST /workflow/{id}/run` 与 `POST /reasoning/run`。内核只有步骤编译、中断和续跑。
+
 ---
 
 ## Wave 5：演化模式、行业角色、跨 App 桥接、创造模式插件、记忆中枢与画布生图（Evolution, Bridge, Plugins & Memory）
@@ -172,3 +213,9 @@
   - C4：改写移植 `openpencil` 能力块（prompt 流式生图、节点上下文注入、vision 参考图生图、空图位图槽增强、矢量化），复用 `tagspaces` Core `zodObjects.ts::getZodTags` 约束风格指南 tag 与 `thumbsgenerator.ts::resizeImg` 生成附件缩略图，凭证走 B11，产物作为节点附件经 B8/B9 草稿-提交工作流落盘且可回退。
 - [ ] `W5-05` `[P0]` **全量验收回归与 AGPL-3.0 开源发布门禁总检** · `Change: 01..05` · `ADR: ADR-0001..0008` · `Feature: All` · `Depends: W5-01, W5-02, W5-03, W5-04`
   - 按 [CHECKLIST-spec-and-acceptance-gates.md](docs/checklists/CHECKLIST-spec-and-acceptance-gates.md) 跑通全部 23 项 `TC-02..TC-27` 验收用例、LLM-as-Judge T1–T3 门禁、静默快照/FTS5 对齐回归、乐观锁/冲突/Undo 回归与 Fail-Closed MCP/RBAC 渗透测试，复检 [CHECKLIST-agpl-license-compliance.md](docs/checklists/CHECKLIST-agpl-license-compliance.md) 全部通过后方可发版。
+
+### 评审回填（未闭合）
+
+- [ ] `W5-R1` 演化、角色、导出、记忆、生图仍只在浏览器纯函数里，Rust 内核没有对应入口。
+- [ ] `W5-R2` 四个策略接口有默认实现，没有可热切换的替换实现。
+- [ ] `W5-R3` `TC-02` 到 `TC-27` 没有按清单整表执行。单测通过不能勾掉这张表。
