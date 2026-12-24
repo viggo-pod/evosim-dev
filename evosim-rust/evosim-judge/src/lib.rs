@@ -151,6 +151,56 @@ pub fn judge_t2(subjects: &[Subject], all: &[Subject]) -> Judgment {
     }
 }
 
+/// Reorder T2 by cosine to `query` when every subject has a vector of the same length.
+/// An empty query, or a missing vector, leaves the rule ranking unchanged.
+/// This is not a language model.
+pub fn judge_t2_vectors(
+    subjects: &[Subject],
+    all: &[Subject],
+    query: &[f32],
+    vectors: &[(&str, &[f32])],
+) -> Judgment {
+    let mut judgment = judge_t2(subjects, all);
+    if query.is_empty() || subjects.is_empty() {
+        return judgment;
+    }
+    let mut scored = Vec::with_capacity(subjects.len());
+    for subject in subjects {
+        let Some(vector) = vectors.iter().find(|(id, _)| *id == subject.id).map(|(_, vector)| *vector) else {
+            judgment.note = format!("嵌入层未齐。{}", judgment.note);
+            return judgment;
+        };
+        if vector.len() != query.len() {
+            judgment.note = format!("嵌入层未齐。{}", judgment.note);
+            return judgment;
+        }
+        scored.push((subject.id.clone(), cosine(query, vector)));
+    }
+    scored.sort_by(|left, right| right.1.total_cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+    let Some((winner, _)) = scored.first() else {
+        return judgment;
+    };
+    let order = scored.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>().join(" > ");
+    judgment.winner_id = Some(winner.clone());
+    judgment.note = format!("嵌入层重排。{order}");
+    judgment
+}
+
+fn cosine(left: &[f32], right: &[f32]) -> f32 {
+    let mut dot = 0.0f32;
+    let mut left_norm = 0.0f32;
+    let mut right_norm = 0.0f32;
+    for (a, b) in left.iter().zip(right.iter()) {
+        dot += a * b;
+        left_norm += a * a;
+        right_norm += b * b;
+    }
+    if left_norm == 0.0 || right_norm == 0.0 {
+        return 0.0;
+    }
+    dot / (left_norm.sqrt() * right_norm.sqrt())
+}
+
 pub fn judge_t3(left: &Subject, right: &Subject, all: &[Subject]) -> Judgment {
     let left_judge = judge_t1(left, all);
     let right_judge = judge_t1(right, all);
@@ -270,5 +320,26 @@ mod tests {
         assert!(empty.dimensions.is_empty());
         assert!(empty.evidence.is_empty());
         assert_eq!(empty.winner_id, None);
+    }
+
+    #[test]
+    fn vectors_reorder_t2_and_a_missing_vector_keeps_the_rule_order() {
+        let left = subject("a", "短", &[], Some("gdd/a.md"));
+        let right = subject("b", "短", &[], Some("gdd/b.md"));
+        let all = [left.clone(), right.clone()];
+        let rule = judge_t2(&[left.clone(), right.clone()], &all);
+        let skipped = judge_t2_vectors(&[left.clone(), right.clone()], &all, &[], &[("a", &[1.0]), ("b", &[0.0])]);
+        assert_eq!(skipped.winner_id, rule.winner_id);
+        assert!(!skipped.note.contains("嵌入层"));
+        let moved = judge_t2_vectors(
+            &[left.clone(), right.clone()],
+            &all,
+            &[1.0, 0.0],
+            &[("a", &[0.0, 1.0]), ("b", &[1.0, 0.0])],
+        );
+        assert_eq!(moved.winner_id.as_deref(), Some("b"));
+        assert!(moved.note.starts_with("嵌入层重排"));
+        let partial = judge_t2_vectors(&[left, right], &all, &[1.0], &[("b", &[1.0])]);
+        assert!(partial.note.starts_with("嵌入层未齐"));
     }
 }

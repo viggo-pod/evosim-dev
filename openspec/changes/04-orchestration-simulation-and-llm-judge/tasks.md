@@ -31,8 +31,8 @@
 
 ## 5. 评审回填（未闭合，本 Change 不可归档）
 
-- [ ] 5.1 T2 排序在接入 LLM 之前保持规则层，任务清单不得把它写成 LLM-as-Judge 已完成。
-- [ ] 5.2 影响传播补全图与节拍回放。当前一次下游求和不能勾掉 C13。
-- [ ] 5.3 `close-gap` 与 `health_issues` 要回写本体，并带上 `assignedTo`、`priority`、`dueDate`。
-- [ ] 5.4 没有 n8n 和 `/workflow/{id}/run`、`/reasoning/run` 之前，F4 保持未完成。
+- [ ] 5.1 T2 在调用方提供向量时按余弦重排。没有向量时保持规则层。没有语言模型，不得写成 LLM-as-Judge 已完成。
+- [x] 5.2 `/impact` 返回节拍，孤立起点为空。面板可以逐拍点亮。
+- [x] 5.3 `close-gap` 回写本体，并带上 `assignedTo`、`priority`、`dueDate`。
+- [ ] 5.4 `POST /reasoning/run` 与 `POST /workflow/{id}/run` 已有。没有 n8n，F4 仍未完成。
 

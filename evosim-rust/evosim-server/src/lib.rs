@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Json, State};
+use axum::extract::{Json, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Router, response::IntoResponse};
@@ -94,6 +94,7 @@ pub fn wave3_router() -> Router {
         .route("/impact", post(action_impact))
         .route("/submit", post(action_submit))
         .route("/workflow/run", post(workflow_run))
+        .route("/workflow/{id}/run", post(workflow_run_id))
         .route("/mcp/challenge", post(mcp_challenge))
         .with_state(state)
 }
@@ -717,7 +718,18 @@ fn typed_steps(body: &Value) -> Vec<TypedStep> {
 }
 
 async fn workflow_run(Json(body): Json<Value>) -> impl IntoResponse {
-    let steps = typed_steps(&body);
+    workflow_response(None, &body)
+}
+
+async fn workflow_run_id(Path(id): Path<String>, Json(body): Json<Value>) -> impl IntoResponse {
+    if id.is_empty() || id.contains('/') || id.contains('\\') {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "参数不合法"}))).into_response();
+    }
+    workflow_response(Some(&id), &body)
+}
+
+fn workflow_response(workflow_id: Option<&str>, body: &Value) -> axum::response::Response {
+    let steps = typed_steps(body);
     let roots = body
         .get("roots")
         .and_then(Value::as_array)
@@ -746,7 +758,11 @@ async fn workflow_run(Json(body): Json<Value>) -> impl IntoResponse {
                 .into_iter()
                 .map(|step| json!({"id": step.id, "kind": step.kind, "status": step.status, "detail": step.detail}))
                 .collect::<Vec<_>>();
-            (StatusCode::OK, Json(json!({"ok": true, "engine": "evosim-actions", "steps": steps}))).into_response()
+            let mut payload = json!({"ok": true, "engine": "evosim-actions", "steps": steps});
+            if let Some(id) = workflow_id {
+                payload["id"] = json!(id);
+            }
+            (StatusCode::OK, Json(payload)).into_response()
         }
         Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
     }
@@ -808,10 +824,19 @@ async fn action_impact(Json(body): Json<Value>) -> impl IntoResponse {
     let report = impact(&edges, origin);
     let hits = report
         .weights
-        .into_iter()
+        .iter()
         .map(|(id, score)| json!({"id": id, "score": score}))
         .collect::<Vec<_>>();
-    (StatusCode::OK, Json(json!({"ok": true, "hits": hits}))).into_response()
+    let beats = report
+        .beats
+        .iter()
+        .map(|beat| json!({"step": beat.step, "id": beat.node_id, "weight": beat.weight}))
+        .collect::<Vec<_>>();
+    (
+        StatusCode::OK,
+        Json(json!({"ok": true, "empty": beats.is_empty(), "hits": hits, "beats": beats})),
+    )
+        .into_response()
 }
 
 async fn action_submit(Json(body): Json<Value>) -> impl IntoResponse {
@@ -1286,6 +1311,11 @@ mod tests {
         assert!(hits.contains("\"score\":2"), "{hits}");
         assert!(hits.contains("\"id\":\"c\""), "{hits}");
         assert!(hits.contains("\"score\":5"), "{hits}");
+        assert!(hits.contains("\"empty\":false"), "{hits}");
+        assert!(hits.contains("\"step\":1"), "{hits}");
+
+        let alone = exchange(addr, &post_json("/impact", r#"{"origin":"a","edges":[]}"#)).await;
+        assert!(alone.contains("\"empty\":true"), "{alone}");
 
         let rejected = exchange(addr, &post_json("/submit", r#"{"schemaOk":false}"#)).await;
         assert!(rejected.contains("400"), "{rejected}");
@@ -1324,6 +1354,18 @@ mod tests {
         .await;
         assert!(allowed.contains("200"), "{allowed}");
         assert!(allowed.contains("\"ok\":true"), "{allowed}");
+
+        let named = exchange(
+            addr,
+            &post_json(
+                "/workflow/pay/run",
+                r#"{"roots":["llm"],"steps":[{"id":"llm","kind":"retrieve","needs":[]}],"docs":[{"id":"pay","text":"结算"}]}"#,
+            ),
+        )
+        .await;
+        assert!(named.contains("200"), "{named}");
+        assert!(named.contains("\"id\":\"pay\""), "{named}");
+        assert!(named.contains("\"engine\":\"evosim-actions\""), "{named}");
     }
 
     fn post_json(path: &str, body: &str) -> String {

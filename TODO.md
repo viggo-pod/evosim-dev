@@ -113,7 +113,7 @@
 ### 评审回填（未闭合）
 
 - [x] `W2-R1` 节点数达到 1000 时加载 Cytoscape.js。无头实例保持缩放、平移和选中。画布选中变化不再重置平移。
-- [ ] `W2-R2` 嵌入缓存仍是进程内存，不是 LanceDB。`POST /search/file-change` 能增量改索引。没有操作系统文件监听。
+- [ ] `W2-R2` 嵌入缓存仍是进程内存，不是 LanceDB。`snapshot_tree` 能比较文件增删改。没有 inotify 常驻监听。
 - [x] `W2-R3` 浏览器通过 `POST /db/session` 与 `POST /db/session/load` 读写 `workspace_sessions`。服务不在时退回 `sessionStorage`。
 - [x] `W2-R4` 未固定标签用 `window.open` 拆到新浏览器窗口。固定标签拆不出去。这不是独立桌面壳。
 
@@ -151,7 +151,7 @@
 
 - [x] `W3-R1` 冲突副本写入 `merge-queue.json`。`open_worktree` 在 `worktrees/<agent>/` 建目录。不调用 git。
 - [x] `W3-R2` 审计写入失败时 `authorize_write` 返回 `AuditFailed`，已认证请求不再继续。
-- [ ] `W3-R3` 会话池、内存双工和 Bearer 挑战已有。没有发牌服务器，也没有对外监听套接字。
+- [ ] `W3-R3` `issue_token` / `accept_issued` 能签发并校验本地令牌。没有 OAuth 发牌服务器，也没有对外监听套接字。
 - [x] `W3-R4` `submit_steps(true)` 依次执行影响范围、结构校验、缺口分析、变化总结、联动报告。结构不合法时一步都不跑。
 - [x] `W3-R5` 四把维护锁会挡住快照。打开数据库前拒绝符号链接。
 
@@ -184,10 +184,10 @@
 
 ### 评审回填（未闭合）
 
-- [ ] `W4-R1` `judge_t2` 只按规则分排序。没有嵌入层，也没有 LLM 后端。
-- [ ] `W4-R2` `impact` 只沿下游走一次并取路径权重和。没有节拍回放，孤立节点的空报告也没有产品入口。
-- [ ] `W4-R3` `/btw` 会生成 `close-gap` 动作，`health_issues` 能分类。结果不回写本体，也没有 `assignedTo` / `priority` / `dueDate`。
-- [ ] `W4-R4` 没有 n8n，也没有 `POST /workflow/{id}/run` 与 `POST /reasoning/run`。内核只有步骤编译、中断和续跑。
+- [ ] `W4-R1` 调用方给出向量时，T2 按余弦重排。没有向量时仍是规则分。没有语言模型。
+- [x] `W4-R2` `/impact` 返回节拍。孤立起点返回 `empty`。面板「下一拍」逐个点亮下游节点。
+- [x] `W4-R3` 处理建议会把 `assignedTo`、`priority`、`dueDate` 写回本体。
+- [ ] `W4-R4` `POST /reasoning/run` 与 `POST /workflow/{id}/run` 已有。没有 n8n。
 
 ---
 

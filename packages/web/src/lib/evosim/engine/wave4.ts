@@ -20,9 +20,12 @@ export type ImpactHit = {
   hops: number;
 };
 
+export type ImpactBeat = { objectId: string; hop: number };
+
 export type ImpactReport = {
   originId: string;
   impacts: ImpactHit[];
+  beats: ImpactBeat[];
   isolated: boolean;
   note: string;
 };
@@ -104,12 +107,14 @@ export function propagate(objects: OntologyObject[], originId: string): ImpactRe
     return {
       originId,
       impacts: [],
+      beats: [],
       isolated: true,
       note: "无可传播影响路径",
     };
   }
 
   const impacts = new Map<string, ImpactHit>();
+  const beats: ImpactBeat[] = [];
   const visited = new Set<string>([originId]);
   const queue: { id: string; factor: number; hops: number }[] = [{ id: originId, factor: 1, hops: 0 }];
   while (queue.length > 0) {
@@ -124,6 +129,7 @@ export function propagate(objects: OntologyObject[], originId: string): ImpactRe
         hops: current.hops + 1,
       };
       impacts.set(edge.to, hit);
+      beats.push({ objectId: edge.to, hop: hit.hops });
       queue.push({ id: edge.to, factor: hit.factor, hops: hit.hops });
     }
   }
@@ -134,6 +140,7 @@ export function propagate(objects: OntologyObject[], originId: string): ImpactRe
   return {
     originId,
     impacts: list,
+    beats,
     isolated: false,
     note: list.length === 0 ? "无可传播影响路径" : `下游 ${list.length} 个节点，因子已冻结`,
   };

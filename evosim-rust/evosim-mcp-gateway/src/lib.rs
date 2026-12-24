@@ -58,7 +58,7 @@ impl GateError {
 pub const CHALLENGE_HEADER: &str = "Bearer realm=\"evosim\"";
 
 /// Fail closed unless `Authorization` is a non-empty Bearer token.
-/// This does not issue tokens. There is no OAuth authorization server here.
+/// This check does not verify a signature. `accept_issued` does that.
 pub fn bearer_challenge(authorization: Option<&str>) -> Result<(), GateError> {
     let Some(value) = authorization.map(str::trim).filter(|item| !item.is_empty()) else {
         return Err(GateError::Challenge);
@@ -70,6 +70,65 @@ pub fn bearer_challenge(authorization: Option<&str>) -> Result<(), GateError> {
         return Err(GateError::Challenge);
     }
     Ok(())
+}
+
+/// Local keyed token. Not an OAuth authorization server, and it does not listen.
+pub fn issue_token(secret: &[u8], subject: &str, expires_at: u64) -> Result<String, GateError> {
+    if secret.is_empty() || !subject_ok(subject) {
+        return Err(GateError::Challenge);
+    }
+    let body = format!("{subject}.{expires_at}");
+    Ok(format!("{body}.{}", mac(secret, body.as_bytes())))
+}
+
+pub fn accept_issued(secret: &[u8], authorization: Option<&str>, now: u64) -> Result<String, GateError> {
+    bearer_challenge(authorization)?;
+    let value = authorization.unwrap_or("").trim();
+    let token = value.strip_prefix("Bearer ").unwrap_or("");
+    let (body, signature) = token.rsplit_once('.').ok_or(GateError::Challenge)?;
+    let (subject, expires) = body.rsplit_once('.').ok_or(GateError::Challenge)?;
+    let expires_at: u64 = expires.parse().map_err(|_| GateError::Challenge)?;
+    if now >= expires_at || !subject_ok(subject) {
+        return Err(GateError::Challenge);
+    }
+    let expected = mac(secret, body.as_bytes());
+    if signature.len() != expected.len() || !same_bytes(signature.as_bytes(), expected.as_bytes()) {
+        return Err(GateError::Challenge);
+    }
+    Ok(subject.to_string())
+}
+
+fn subject_ok(subject: &str) -> bool {
+    !subject.is_empty()
+        && subject.len() <= 64
+        && subject.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+}
+
+fn mac(secret: &[u8], body: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(secret);
+    hasher.update([0]);
+    hasher.update(body);
+    hex_encode(&hasher.finalize())
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(DIGITS[(byte >> 4) as usize] as char);
+        out.push(DIGITS[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+fn same_bytes(left: &[u8], right: &[u8]) -> bool {
+    let mut diff = 0u8;
+    for (a, b) in left.iter().zip(right.iter()) {
+        diff |= a ^ b;
+    }
+    diff == 0
 }
 
 pub fn bind_address(bind: &str, tls: bool) -> Result<(), GateError> {
@@ -329,6 +388,12 @@ mod tests {
         assert_eq!(bearer_challenge(Some("Bearer a b")), Err(GateError::Challenge));
         assert_eq!(bearer_challenge(Some("Bearer token")), Ok(()));
         assert_eq!(CHALLENGE_HEADER, "Bearer realm=\"evosim\"");
+        assert!(issue_token(b"", "agent", 10).is_err());
+        let token = issue_token(b"secret", "agent", 10).unwrap();
+        let header = format!("Bearer {token}");
+        assert_eq!(accept_issued(b"secret", Some(&header), 9).unwrap(), "agent");
+        assert_eq!(accept_issued(b"secret", Some(&header), 10), Err(GateError::Challenge));
+        assert_eq!(accept_issued(b"other", Some(&header), 9), Err(GateError::Challenge));
     }
 
     #[test]

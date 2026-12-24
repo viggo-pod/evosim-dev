@@ -34,7 +34,7 @@
 ## 5. 评审回填（未闭合，本 Change 不可归档）
 
 - [x] 5.1 节点达到 1000 时加载 Cytoscape.js，并保持缩放、平移与选中。
-- [ ] 5.2 嵌入缓存仍是内存，不是 LanceDB。`POST /search/file-change` 做增量索引。没有操作系统文件监听。
+- [ ] 5.2 嵌入缓存仍是内存，不是 LanceDB。目录快照能比较增删改。没有 inotify 常驻监听。
 - [x] 5.3 浏览器标签页读写 SQLite `workspace_sessions`。服务不在时退回 `sessionStorage`。
 - [x] 5.4 未固定标签可拆到新浏览器窗口。固定标签不可拆。不是独立桌面壳。
 

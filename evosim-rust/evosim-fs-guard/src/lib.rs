@@ -317,6 +317,113 @@ pub fn open_worktree(root: &std::path::Path, agent_id: &str) -> std::io::Result<
     Ok(dest)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileSnap {
+    pub path: String,
+    pub fingerprint: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SnapChange {
+    Added(String),
+    Changed(String),
+    Removed(String),
+}
+
+/// Relative files under `root`. Symlinks and hidden names are skipped.
+/// The fingerprint only detects a byte change. It is not a content identity.
+pub fn snapshot_tree(root: &std::path::Path) -> std::io::Result<Vec<FileSnap>> {
+    let mut found = Vec::new();
+    walk_files(root, root, 0, &mut found)?;
+    found.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(found)
+}
+
+pub fn diff_snapshots(before: &[FileSnap], after: &[FileSnap]) -> Vec<SnapChange> {
+    use std::collections::BTreeMap;
+    let left: BTreeMap<&str, u64> = before.iter().map(|item| (item.path.as_str(), item.fingerprint)).collect();
+    let right: BTreeMap<&str, u64> = after.iter().map(|item| (item.path.as_str(), item.fingerprint)).collect();
+    let mut changes = Vec::new();
+    for (path, fingerprint) in &right {
+        match left.get(path) {
+            None => changes.push(SnapChange::Added((*path).to_string())),
+            Some(previous) if previous != fingerprint => changes.push(SnapChange::Changed((*path).to_string())),
+            Some(_) => {}
+        }
+    }
+    for path in left.keys() {
+        if !right.contains_key(path) {
+            changes.push(SnapChange::Removed((*path).to_string()));
+        }
+    }
+    changes.sort_by(|left, right| snap_path(left).cmp(snap_path(right)).then_with(|| snap_rank(left).cmp(&snap_rank(right))));
+    changes
+}
+
+fn snap_path(change: &SnapChange) -> &str {
+    match change {
+        SnapChange::Added(path) | SnapChange::Changed(path) | SnapChange::Removed(path) => path,
+    }
+}
+
+fn snap_rank(change: &SnapChange) -> u8 {
+    match change {
+        SnapChange::Added(_) => 0,
+        SnapChange::Changed(_) => 1,
+        SnapChange::Removed(_) => 2,
+    }
+}
+
+fn walk_files(root: &std::path::Path, dir: &std::path::Path, depth: u32, found: &mut Vec<FileSnap>) -> std::io::Result<()> {
+    if depth > 8 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "目录过深"));
+    }
+    if found.len() > 1024 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "目录过大"));
+    }
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path)?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            walk_files(root, &path, depth + 1, found)?;
+            continue;
+        }
+        if !meta.is_file() {
+            continue;
+        }
+        let bytes = std::fs::read(&path)?;
+        let relative = path.strip_prefix(root).unwrap_or(&path);
+        found.push(FileSnap {
+            path: relative.to_string_lossy().replace('\\', "/"),
+            fingerprint: fingerprint(&bytes),
+        });
+    }
+    Ok(())
+}
+
+fn fingerprint(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
 fn conflict_relative(path: &str, agent_id: &str) -> std::io::Result<std::path::PathBuf> {
     let name = conflict_name(path, agent_id);
     let relative = std::path::PathBuf::from(&name);
@@ -564,6 +671,34 @@ mod tests {
         assert_eq!(fs::read_to_string(dest.join("AGENT")).unwrap(), "agent b");
         assert!(open_worktree(&root, "///").is_err());
         assert!(!root.join(".git").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn snapshot_diff_reports_add_change_and_remove() {
+        let root = scratch_root("snap");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("design")).unwrap();
+        fs::write(root.join("design/pay.md"), b"one").unwrap();
+        fs::write(root.join("design/keep.md"), b"same").unwrap();
+        std::os::unix::fs::symlink("pay.md", root.join("design/link.md")).unwrap();
+        let before = snapshot_tree(&root).unwrap();
+        assert_eq!(
+            before.iter().map(|item| item.path.as_str()).collect::<Vec<_>>(),
+            vec!["design/keep.md", "design/pay.md"]
+        );
+        fs::write(root.join("design/pay.md"), b"two").unwrap();
+        fs::remove_file(root.join("design/keep.md")).unwrap();
+        fs::write(root.join("design/new.md"), b"new").unwrap();
+        let after = snapshot_tree(&root).unwrap();
+        assert_eq!(
+            diff_snapshots(&before, &after),
+            vec![
+                SnapChange::Removed("design/keep.md".into()),
+                SnapChange::Added("design/new.md".into()),
+                SnapChange::Changed("design/pay.md".into()),
+            ]
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }

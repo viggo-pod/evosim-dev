@@ -35,6 +35,7 @@ export function Wave4Panel() {
   const [rows, setRows] = useState<AcceptanceRow[]>([]);
   const [ignored, setIgnored] = useState<string[]>([]);
   const [handled, setHandled] = useState<string[]>([]);
+  const [beat, setBeat] = useState(0);
   const origin = objects.find((object) => object.objectId === selectedId) ?? null;
   const report = origin ? propagate(objects, origin.objectId) : null;
   const gaps = findGaps(objects);
@@ -82,6 +83,7 @@ export function Wave4Panel() {
               return;
             }
             setImpactIds(report.impacts.map((hit) => hit.objectId));
+            setBeat(0);
             setNote(report.isolated ? `${origin.title}：${t(locale, "noPath")}` : report.note);
           }}
         >
@@ -89,6 +91,26 @@ export function Wave4Panel() {
         </button>
         <button type="button" className="h-9 rounded-lg border border-border px-3 text-sm" onClick={() => setImpactIds([])}>
           {t(locale, "clearMarks")}
+        </button>
+        <button
+          type="button"
+          className="h-9 rounded-lg border border-border px-3 text-sm"
+          onClick={() => {
+            const beats = report?.beats ?? [];
+            if (!report || report.isolated || beats.length === 0) {
+              setNote(locale === "en" ? "No beat to play." : "没有可回放的节拍。");
+              return;
+            }
+            const next = beat % beats.length;
+            const item = beats[next];
+            if (!item) return;
+            setImpactIds([item.objectId]);
+            select(item.objectId);
+            setBeat(next + 1);
+            setNote(locale === "en" ? `Beat ${item.hop}` : `第 ${item.hop} 拍`);
+          }}
+        >
+          {locale === "en" ? "Next beat" : "下一拍"}
         </button>
       </div>
       {report && !report.isolated ? (
