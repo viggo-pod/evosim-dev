@@ -1,11 +1,15 @@
 //! Thin HTTP shell. It listens only after the MCP bind policy allows the address.
 
-use axum::extract::Json;
+use std::sync::Arc;
+
+use axum::extract::{Json, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Router, response::IntoResponse};
+use evosim_auth::OpAuth;
 use evosim_mcp_gateway::{bind_address, GateError};
 use evosim_search::{search, Access, Doc, SearchQuery, SearchStatus};
+use evosim_storage_sqlite::{SnapshotError, Store};
 use serde_json::{json, Value};
 
 pub fn router() -> Router {
@@ -13,6 +17,23 @@ pub fn router() -> Router {
         .route("/health", get(health))
         .route("/search", post(search_docs))
         .route("/bind", post(check_bind))
+}
+
+#[derive(Clone)]
+struct AppState {
+    store: Arc<tokio::sync::Mutex<Store>>,
+}
+
+pub fn store_router(store: Store) -> Router {
+    let state = AppState { store: Arc::new(tokio::sync::Mutex::new(store)) };
+    Router::new()
+        .route("/health", get(health))
+        .route("/search", post(search_docs))
+        .route("/bind", post(check_bind))
+        .route("/db/search", post(db_search))
+        .route("/db/file", post(db_file))
+        .route("/db/commit", post(db_commit))
+        .with_state(state)
 }
 
 pub fn listen_allowed(bind: &str, tls: bool) -> Result<(), GateError> {
@@ -56,6 +77,65 @@ async fn search_docs(Json(body): Json<Value>) -> Json<Value> {
         .map(|hit| json!({"id": hit.id, "locator": hit.citation.locator}))
         .collect::<Vec<_>>();
     Json(json!({"status": status, "total": result.total, "hits": hits}))
+}
+
+async fn db_search(State(state): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
+    let text = body.get("text").and_then(Value::as_str).unwrap_or("");
+    let mut store = state.store.lock().await;
+    match store.search_text(text).await {
+        Ok(hits) => {
+            let hits = hits.into_iter().map(|hit| json!({"id": hit.id, "title": hit.title})).collect::<Vec<_>>();
+            (StatusCode::OK, Json(json!({"ok": true, "hits": hits}))).into_response()
+        }
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
+    }
+}
+
+async fn db_file(State(state): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    let path = body.get("path").and_then(Value::as_str).unwrap_or("");
+    let text = body.get("text").and_then(Value::as_str).unwrap_or("");
+    let mut store = state.store.lock().await;
+    match store.bind_file(id, path, text.as_bytes()).await {
+        Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
+    }
+}
+
+async fn db_commit(State(state): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    let grant = body.get("grant").and_then(Value::as_str).unwrap_or("");
+    let op = body.get("op").and_then(Value::as_str).unwrap_or("");
+    let revision = body.get("revision").and_then(Value::as_i64).unwrap_or(0);
+    let confirmed = body.get("confirmed").and_then(Value::as_bool).unwrap_or(false);
+    let Some(op) = parse_op(op) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "未知操作档"}))).into_response();
+    };
+    let mut store = state.store.lock().await;
+    match store.commit_authorized(id, revision, grant, op, confirmed, 0).await {
+        Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
+    }
+}
+
+fn parse_op(value: &str) -> Option<OpAuth> {
+    match value {
+        "confirm_each" => Some(OpAuth::ConfirmEach),
+        "plan_only" => Some(OpAuth::PlanOnly),
+        "auto_edit" => Some(OpAuth::AutoEdit),
+        "smart_approve" => Some(OpAuth::SmartApprove),
+        "full" => Some(OpAuth::Full),
+        _ => None,
+    }
+}
+
+fn error_text(error: SnapshotError) -> String {
+    match error {
+        SnapshotError::Database(message) => message,
+        SnapshotError::Active(name) => format!("静默期未到：{name}"),
+        SnapshotError::Misaligned { id } => format!("索引错位 {id}"),
+        SnapshotError::Integrity => "完整性失败".to_string(),
+    }
 }
 
 fn doc_from(value: &Value) -> Option<Doc> {
@@ -129,5 +209,67 @@ mod tests {
         .await;
         assert!(denied.contains("400"));
         assert!(denied.contains("拒绝绑定"));
+    }
+
+    #[tokio::test]
+    async fn the_database_routes_search_bind_and_commit() {
+        let path = std::env::temp_dir().join(format!("evosim-http-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut store = evosim_storage_sqlite::Store::open_file(&path).await.unwrap();
+        store
+            .replace_docs(&[("pay", "支付", "支付网关"), ("order", "订单", "订单服务")])
+            .await
+            .unwrap();
+        store.save_grant("guest", "guest", 1, 9).await.unwrap();
+        store.save_grant("dev", "developer", 1, 9).await.unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, store_router(store)).await;
+        });
+
+        let found = exchange(
+            addr,
+            &post_json("/db/search", r#"{"text":"支付网"}"#),
+        )
+        .await;
+        assert!(found.contains("200"), "{found}");
+        assert!(found.contains("\"id\":\"pay\""));
+        assert!(!found.contains("\"id\":\"order\""));
+
+        let blocked = exchange(addr, &post_json("/db/file", r#"{"id":"pay","path":"AGENTS.md","text":"x"}"#)).await;
+        assert!(blocked.contains("400"), "{blocked}");
+        assert!(blocked.contains("受保护"));
+
+        let saved = exchange(addr, &post_json("/db/file", r#"{"id":"pay","path":"gdd/pay.md","text":"pay"}"#)).await;
+        assert!(saved.contains("200"), "{saved}");
+
+        let guest = exchange(
+            addr,
+            &post_json(
+                "/db/commit",
+                r#"{"id":"pay","revision":2,"grant":"guest","op":"full","confirmed":true}"#,
+            ),
+        )
+        .await;
+        assert!(guest.contains("当前角色不能写"), "{guest}");
+
+        let committed = exchange(
+            addr,
+            &post_json(
+                "/db/commit",
+                r#"{"id":"pay","revision":4,"grant":"dev","op":"confirm_each","confirmed":true}"#,
+            ),
+        )
+        .await;
+        assert!(committed.contains("200"), "{committed}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    fn post_json(path: &str, body: &str) -> String {
+        format!(
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
     }
 }

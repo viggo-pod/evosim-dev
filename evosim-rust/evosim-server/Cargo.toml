@@ -8,7 +8,9 @@ publish.workspace = true
 
 [dependencies]
 axum = { workspace = true }
+evosim-auth = { path = "../evosim-auth" }
 evosim-mcp-gateway = { path = "../evosim-mcp-gateway" }
 evosim-search = { path = "../evosim-search" }
+evosim-storage-sqlite = { path = "../evosim-storage-sqlite" }
 serde_json = { workspace = true }
 tokio = { workspace = true }

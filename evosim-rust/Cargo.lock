@@ -298,8 +298,10 @@ name = "evosim-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "evosim-auth",
  "evosim-mcp-gateway",
  "evosim-search",
+ "evosim-storage-sqlite",
  "serde_json",
  "tokio",
 ]
@@ -308,6 +310,9 @@ dependencies = [
 name = "evosim-storage-sqlite"
 version = "0.1.0"
 dependencies = [
+ "evosim-auth",
+ "evosim-content-id",
+ "evosim-fs-guard",
  "sqlx",
  "tokio",
 ]
