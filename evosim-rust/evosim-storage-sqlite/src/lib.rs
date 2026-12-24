@@ -1,5 +1,9 @@
-//! Quiescent snapshot gate and in-memory search alignment.
-//! The sqlx store comes after this gate. This crate does not open a database yet.
+//! Quiescent snapshot gate and SQLite FTS alignment.
+//! `VACUUM INTO` runs only after the thirteen blockers are clear.
+
+mod sqlite;
+
+pub use sqlite::{check_snapshot, Store};
 
 pub const QUIESCENT_BLOCKERS: [&str; 13] = [
     "active_write_turn",
@@ -34,6 +38,7 @@ pub enum SnapshotError {
     Active(String),
     Misaligned { id: String },
     Integrity,
+    Database(String),
 }
 
 pub fn assert_quiescent(active: &[&str]) -> Result<(), SnapshotError> {
