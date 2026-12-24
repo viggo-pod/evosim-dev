@@ -13,6 +13,7 @@ import {
 } from "@/lib/evosim/engine";
 import { fromCanvas } from "@/lib/evosim/engine/canvasExchange";
 import { searchHybrid, type Doc } from "@/lib/evosim/engine/hybrid";
+import { highlightThrough, relationHops } from "@/lib/evosim/engine/hops";
 import { applyCloseGap } from "@/lib/evosim/engine/wave4";
 import { readLocale, readTheme, type Locale, type ThemeMode } from "@/lib/evosim/i18n";
 import { readServerSession, readTabSession, reorderTabs, sessionRequest } from "@/lib/evosim/tabs";
@@ -63,6 +64,8 @@ type State = {
   query: string;
   hits: SearchHit[];
   highlightedIds: string[];
+  highlightHops: string[][];
+  highlightStep: number;
   paletteOpen: boolean;
   searchFocusNonce: number;
   tabs: WorkspaceTab[];
@@ -110,6 +113,7 @@ type State = {
   renameLinkedFile: () => void;
   touchLinkedFile: () => void;
   associateExternal: (text: string) => void;
+  advanceHighlight: () => void;
   runChecks: () => void;
   checkOwl: () => void;
   checkCycle: () => void;
@@ -161,7 +165,7 @@ function toSearchDoc(object: OntologyObject, tags: string[]): Doc {
 
 function viewFor(objects: OntologyObject[], tags: Record<string, string[]>, query: string, role: Role) {
   const visible = visibleObjects(objects, role);
-  if (!query.trim()) return { hits: [], highlightedIds: [] };
+  if (!query.trim()) return { hits: [], highlightedIds: [], highlightHops: [] as string[][], highlightStep: 0 };
   const found = searchHybrid(
     visible.map((object) => toSearchDoc(object, tags[object.objectId] ?? [])),
     query,
@@ -173,7 +177,8 @@ function viewFor(objects: OntologyObject[], tags: Record<string, string[]>, quer
     score: hit.score,
     reason: hit.citation.locator,
   }));
-  return { hits, highlightedIds: hits.map((hit) => hit.objectId) };
+  const highlightHops = relationHops(visible, hits.map((hit) => hit.objectId));
+  return { hits, highlightedIds: highlightThrough(highlightHops, 0), highlightHops, highlightStep: 0 };
 }
 
 export const useEvosim = create<State>((set, get) => {
@@ -441,14 +446,33 @@ export const useEvosim = create<State>((set, get) => {
     get().writeFile(next);
   },
   associateExternal: (text) => {
-    const result = associateRag(visibleObjects(get().objects, get().role), get().tags, text);
+    const visible = visibleObjects(get().objects, get().role);
+    const result = associateRag(visible, get().tags, text);
+    const highlightHops = result.status === "linked" ? relationHops(visible, result.objectIds) : [];
     set({
-      highlightedIds: result.status === "linked" ? result.objectIds : [],
+      highlightHops,
+      highlightStep: 0,
+      highlightedIds: highlightThrough(highlightHops, 0),
       ragStatus:
         result.status === "linked"
-          ? `已关联 ${result.objectIds.length} 个本体对象`
+          ? `已关联 ${highlightHops[0]?.length ?? 0} 个本体对象，第 1 跳`
           : "未找到图谱关联",
       selectedId: result.objectIds[0] ?? get().selectedId,
+    });
+  },
+  advanceHighlight: () => {
+    const hops = get().highlightHops;
+    const step = get().highlightStep;
+    if (hops.length === 0) return;
+    if (step + 1 >= hops.length) {
+      set({ ragStatus: "已到最后一跳" });
+      return;
+    }
+    const next = step + 1;
+    set({
+      highlightStep: next,
+      highlightedIds: highlightThrough(hops, next),
+      ragStatus: `第 ${next + 1} 跳`,
     });
   },
   runChecks: () => set({ acceptance: runAcceptance(), notice: "验收已跑完，看右侧清单。" }),

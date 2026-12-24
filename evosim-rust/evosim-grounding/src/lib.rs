@@ -149,6 +149,61 @@ fn fold(value: &str) -> String {
     value.to_lowercase()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CitedSource {
+    pub text: String,
+    pub domain: String,
+    pub citation: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conclusion {
+    pub text: String,
+    pub citation: String,
+    pub score: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReasonError {
+    Unavailable,
+    NoEvidence,
+}
+
+impl ReasonError {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Unavailable => "推理不可用",
+            Self::NoEvidence => "缺少证据",
+        }
+    }
+}
+
+/// Cited conclusions in one domain. A timeout, auth, or rate failure charges nothing.
+/// The function does not write a sentence that was not in a source.
+pub fn reason(
+    question: &str,
+    domain: &str,
+    sources: &[CitedSource],
+    fail: Option<&str>,
+) -> Result<(String, Vec<Conclusion>), ReasonError> {
+    if matches!(fail, Some("timeout" | "auth" | "rate")) {
+        return Err(ReasonError::Unavailable);
+    }
+    let conclusions = sources
+        .iter()
+        .filter(|source| source.domain == domain && !source.citation.trim().is_empty())
+        .map(|source| Conclusion {
+            text: source.text.clone(),
+            citation: source.citation.clone(),
+            score: 80,
+        })
+        .collect::<Vec<_>>();
+    if conclusions.is_empty() {
+        return Err(ReasonError::NoEvidence);
+    }
+    Ok((format!("reason:{}{domain}", question.chars().count()), conclusions))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,5 +357,21 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn reason_keeps_cited_text_and_refuses_a_failure_or_a_blank_citation() {
+        let sources = vec![
+            CitedSource { text: "支付网关".into(), domain: "order".into(), citation: "gdd/pay.md".into() },
+            CitedSource { text: "没有出处".into(), domain: "order".into(), citation: "  ".into() },
+            CitedSource { text: "别的域".into(), domain: "game".into(), citation: "gdd/game.md".into() },
+        ];
+        let (id, conclusions) = reason("怎么结算", "order", &sources, None).unwrap();
+        assert_eq!(id, "reason:4order");
+        assert_eq!(conclusions.len(), 1);
+        assert_eq!(conclusions[0].text, "支付网关");
+        assert_eq!(conclusions[0].score, 80);
+        assert_eq!(reason("怎么结算", "order", &sources, Some("timeout")).unwrap_err(), ReasonError::Unavailable);
+        assert_eq!(reason("怎么结算", "missing", &sources, None).unwrap_err().text(), "缺少证据");
     }
 }

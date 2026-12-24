@@ -17,6 +17,8 @@ export function SideSearch() {
   const query = useEvosim((state) => state.query);
   const setQuery = useEvosim((state) => state.setQuery);
   const hits = useEvosim((state) => state.hits);
+  const advanceHighlight = useEvosim((state) => state.advanceHighlight);
+  const ragStatus = useEvosim((state) => state.ragStatus);
   const [perspective, setPerspective] = useState<"list" | "grid">("list");
   const visible = visibleObjects(objects, role).filter((object) => object.face);
   const order = new Map(hits.map((hit, index) => [hit.objectId, index]));
@@ -67,7 +69,14 @@ export function SideSearch() {
           </button>
         ))}
       </div>
-      {query.trim() ? <p className="px-4 pb-2 text-xs text-muted">{t(locale, "lexical")}</p> : null}
+      {query.trim() ? (
+        <div className="flex items-center justify-between px-4 pb-2">
+          <p className="text-xs text-muted">{ragStatus ?? t(locale, "lexical")}</p>
+          <button type="button" onClick={() => advanceHighlight()} className="h-7 rounded-lg px-2 text-xs text-muted hover:bg-soft">
+            {locale === "en" ? "Next hop" : "下一跳"}
+          </button>
+        </div>
+      ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {query.trim() && listed.length === 0 ? (
           <p className="px-2 text-sm text-muted">{t(locale, "noHits")}</p>

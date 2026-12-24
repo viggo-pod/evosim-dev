@@ -10,7 +10,7 @@ use evosim_actions::{compile, impact, run_typed, submit_steps, Step, TypedStep, 
 use evosim_auth::{Epoch, OpAuth};
 use evosim_canvas_exchange::{layout_editable, pick_engine, place};
 use evosim_fs_guard::{still_inside, WriteTurn};
-use evosim_grounding::associate;
+use evosim_grounding::{associate, reason, CitedSource};
 use evosim_mcp_gateway::{bind_address, GateError};
 use evosim_ontology::{to_rdf, upgrade_node_index, validate, OntologyObject, SchemaRegistry};
 use evosim_search::{embed_text, embedding_status, grep_lines, relation_path, rrf_order, search, Access, Doc, SearchQuery, SearchStatus, EMBED_MODEL};
@@ -66,6 +66,7 @@ pub fn wave1_router() -> Router {
         .route("/ontology/validate", post(ontology_validate))
         .route("/ontology/rdf", post(ontology_rdf))
         .route("/rag", post(rag_associate))
+        .route("/reasoning/run", post(reasoning_run))
 }
 
 /// Layout placement and path/grep/embed search. No database.
@@ -537,6 +538,38 @@ async fn rag_associate(Json(body): Json<Value>) -> impl IntoResponse {
         Json(json!({"ok": true, "empty": trace.empty, "message": trace.message, "links": links})),
     )
         .into_response()
+}
+
+async fn reasoning_run(Json(body): Json<Value>) -> impl IntoResponse {
+    let question = body.get("question").and_then(Value::as_str).unwrap_or("");
+    let domain = body.get("domain").and_then(Value::as_str).unwrap_or("");
+    let fail = body.get("fail").and_then(Value::as_str);
+    let sources = body
+        .get("sources")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    Some(CitedSource {
+                        text: item.get("text").and_then(Value::as_str)?.to_string(),
+                        domain: item.get("domain").and_then(Value::as_str)?.to_string(),
+                        citation: item.get("citation").and_then(Value::as_str)?.to_string(),
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    match reason(question, domain, &sources, fail) {
+        Ok((id, conclusions)) => {
+            let conclusions = conclusions
+                .into_iter()
+                .map(|item| json!({"text": item.text, "citation": item.citation, "score": item.score}))
+                .collect::<Vec<_>>();
+            (StatusCode::OK, Json(json!({"ok": true, "id": id, "conclusions": conclusions}))).into_response()
+        }
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error.text()}))).into_response(),
+    }
 }
 
 async fn layout_place(Json(body): Json<Value>) -> impl IntoResponse {
@@ -1059,6 +1092,26 @@ mod tests {
         .await;
         assert!(empty.contains("\"empty\":true"), "{empty}");
         assert!(empty.contains("无关联"), "{empty}");
+
+        let reasoned = exchange(
+            addr,
+            &post_json(
+                "/reasoning/run",
+                r#"{"question":"怎么结算","domain":"order","sources":[{"text":"支付网关","domain":"order","citation":"gdd/pay.md"}]}"#,
+            ),
+        )
+        .await;
+        assert!(reasoned.contains("200"), "{reasoned}");
+        assert!(reasoned.contains("\"text\":\"支付网关\""), "{reasoned}");
+        assert!(reasoned.contains("gdd/pay.md"), "{reasoned}");
+
+        let blocked = exchange(
+            addr,
+            &post_json("/reasoning/run", r#"{"question":"怎么结算","domain":"order","fail":"timeout","sources":[]}"#),
+        )
+        .await;
+        assert!(blocked.contains("400"), "{blocked}");
+        assert!(blocked.contains("推理不可用"), "{blocked}");
     }
 
     #[tokio::test]
