@@ -1,15 +1,297 @@
-//! MCP gateway boundary. No host framework.
+//! MCP bind policy and call limits. This crate does not open a socket.
 
-pub fn layer() -> &'static str {
-    "evosim-mcp-gateway"
+use std::collections::HashMap;
+
+pub const HEADER_PREFIX: &str = "x-evosim-";
+const SESSIONS_PER_GRANT: u32 = 4;
+const INFLIGHT_PER_GRANT: u32 = 4;
+const GLOBAL_INFLIGHT: u32 = 32;
+const BURST: f64 = 30.0;
+const REFILL_PER_SEC: f64 = 10.0;
+const BYTE_BUDGET: u64 = 256 * 1024 * 1024;
+const HOUR_MS: u64 = 60 * 60 * 1000;
+const TIMEOUT_MS: u64 = 30_000;
+const FAILURES: usize = 20;
+const LOCK_MS: u64 = 5 * 60 * 1000;
+const MINUTE_MS: u64 = 60_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateError {
+    EmptyBind,
+    Wildcard,
+    TlsRequired,
+    Sessions,
+    Inflight,
+    Global,
+    Rate,
+    Bytes,
+    Timeout,
+    Locked,
+    Grep,
+    StaleEpoch,
+    Superseded,
+}
+
+impl GateError {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::EmptyBind => "绑定地址为空。",
+            Self::Wildcard => "拒绝绑定 0.0.0.0 / ::。",
+            Self::TlsRequired => "非 loopback 监听必须启用 TLS。",
+            Self::Sessions => "该授权的会话数已满。",
+            Self::Inflight => "该授权的并发数已满。",
+            Self::Global => "全局并发已满。",
+            Self::Rate => "超过令牌桶速率。",
+            Self::Bytes => "超过每小时字节预算。",
+            Self::Timeout => "调用超过 30 秒。",
+            Self::Locked => "认证失败过多，暂时锁定。",
+            Self::Grep => "已有 grep 在执行。",
+            Self::StaleEpoch => "授权纪元已过期。",
+            Self::Superseded => "授权已被更新的纪元取代。",
+        }
+    }
+}
+
+pub fn bind_address(bind: &str, tls: bool) -> Result<(), GateError> {
+    let host = host_of(bind);
+    if host.is_empty() {
+        return Err(GateError::EmptyBind);
+    }
+    if host == "0.0.0.0" || host == "::" || host == "::0" {
+        return Err(GateError::Wildcard);
+    }
+    let loopback = host == "127.0.0.1" || host == "::1" || host == "localhost";
+    if !loopback && !tls {
+        return Err(GateError::TlsRequired);
+    }
+    Ok(())
+}
+
+fn host_of(bind: &str) -> String {
+    let raw = bind.trim().to_ascii_lowercase();
+    if let Some(rest) = raw.strip_prefix('[') {
+        let host = rest.split(']').next().unwrap_or("");
+        return host.to_string();
+    }
+    if let Some((host, port)) = raw.rsplit_once(':') {
+        if !host.is_empty() && port.chars().all(|ch| ch.is_ascii_digit()) && !host.contains(':') {
+            return host.to_string();
+        }
+    }
+    raw
+}
+
+struct Bucket {
+    tokens: f64,
+    updated_ms: u64,
+}
+
+impl Bucket {
+    fn take(&mut self, now: u64) -> bool {
+        let elapsed = now.saturating_sub(self.updated_ms) as f64 / 1000.0;
+        self.tokens = (self.tokens + elapsed * REFILL_PER_SEC).min(BURST);
+        self.updated_ms = now;
+        if self.tokens >= 1.0 {
+            self.tokens -= 1.0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+struct Grant {
+    epoch: u64,
+    sessions: u32,
+    inflight: u32,
+    bucket: Bucket,
+    bytes: Vec<(u64, u64)>,
+    failures: Vec<u64>,
+    locked_until: u64,
+}
+
+impl Grant {
+    fn new(now: u64) -> Self {
+        Self {
+            epoch: 1,
+            sessions: 0,
+            inflight: 0,
+            bucket: Bucket { tokens: BURST, updated_ms: now },
+            bytes: Vec::new(),
+            failures: Vec::new(),
+            locked_until: 0,
+        }
+    }
+}
+
+pub struct Gateway {
+    now_ms: u64,
+    grants: HashMap<String, Grant>,
+    inflight: u32,
+    grep: bool,
+}
+
+impl Gateway {
+    pub fn new() -> Self {
+        Self { now_ms: 0, grants: HashMap::new(), inflight: 0, grep: false }
+    }
+
+    pub fn advance(&mut self, ms: u64) {
+        self.now_ms = self.now_ms.saturating_add(ms);
+    }
+
+    pub fn set_epoch(&mut self, grant: &str, epoch: u64) {
+        self.grants.entry(grant.to_string()).or_insert_with(|| Grant::new(self.now_ms)).epoch = epoch;
+    }
+
+    pub fn open_session(&mut self, grant: &str) -> Result<(), GateError> {
+        let state = self.grants.entry(grant.to_string()).or_insert_with(|| Grant::new(self.now_ms));
+        if state.sessions >= SESSIONS_PER_GRANT {
+            return Err(GateError::Sessions);
+        }
+        state.sessions += 1;
+        Ok(())
+    }
+
+    pub fn close_session(&mut self, grant: &str) {
+        if let Some(state) = self.grants.get_mut(grant) {
+            state.sessions = state.sessions.saturating_sub(1);
+        }
+    }
+
+    pub fn fail_auth(&mut self, grant: &str) {
+        let now = self.now_ms;
+        let state = self.grants.entry(grant.to_string()).or_insert_with(|| Grant::new(now));
+        state.failures.retain(|at| now.saturating_sub(*at) < MINUTE_MS);
+        state.failures.push(now);
+        if state.failures.len() >= FAILURES {
+            state.locked_until = now.saturating_add(LOCK_MS);
+            state.failures.clear();
+        }
+    }
+
+    pub fn begin(&mut self, grant: &str, epoch: u64, bytes: u64, elapsed_ms: u64, grep: bool) -> Result<(), GateError> {
+        if elapsed_ms > TIMEOUT_MS {
+            return Err(GateError::Timeout);
+        }
+        let now = self.now_ms;
+        let state = self.grants.entry(grant.to_string()).or_insert_with(|| Grant::new(now));
+        if epoch < state.epoch {
+            return Err(GateError::StaleEpoch);
+        }
+        if epoch > state.epoch {
+            return Err(GateError::Superseded);
+        }
+        if now < state.locked_until {
+            return Err(GateError::Locked);
+        }
+        if state.inflight >= INFLIGHT_PER_GRANT {
+            return Err(GateError::Inflight);
+        }
+        if self.inflight >= GLOBAL_INFLIGHT {
+            return Err(GateError::Global);
+        }
+        if !state.bucket.take(now) {
+            return Err(GateError::Rate);
+        }
+        state.bytes.retain(|(at, _)| now.saturating_sub(*at) < HOUR_MS);
+        let used: u64 = state.bytes.iter().map(|(_, size)| *size).sum();
+        if used.saturating_add(bytes) > BYTE_BUDGET {
+            return Err(GateError::Bytes);
+        }
+        if grep && self.grep {
+            return Err(GateError::Grep);
+        }
+        state.bytes.push((now, bytes));
+        state.inflight += 1;
+        self.inflight += 1;
+        if grep {
+            self.grep = true;
+        }
+        Ok(())
+    }
+
+    pub fn end(&mut self, grant: &str, grep: bool) {
+        if let Some(state) = self.grants.get_mut(grant) {
+            state.inflight = state.inflight.saturating_sub(1);
+        }
+        self.inflight = self.inflight.saturating_sub(1);
+        if grep {
+            self.grep = false;
+        }
+    }
+}
+
+impl Default for Gateway {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::layer;
+    use super::*;
 
     #[test]
-    fn names_itself() {
-        assert_eq!(layer(), "evosim-mcp-gateway");
+    fn rejects_wildcard_and_cleartext_public_binds() {
+        assert_eq!(bind_address("0.0.0.0", true), Err(GateError::Wildcard));
+        assert_eq!(bind_address("[::]", false), Err(GateError::Wildcard));
+        assert_eq!(bind_address("10.0.0.8", false), Err(GateError::TlsRequired));
+        assert_eq!(bind_address("10.0.0.8:7331", true), Ok(()));
+        assert_eq!(bind_address("127.0.0.1", false), Ok(()));
+        assert_eq!(bind_address("[::1]", false), Ok(()));
+        assert_eq!(HEADER_PREFIX, "x-evosim-");
+    }
+
+    #[test]
+    fn caps_sessions_inflight_and_bytes() {
+        let mut gate = Gateway::new();
+        for _ in 0..4 {
+            gate.open_session("agent").unwrap();
+        }
+        assert_eq!(gate.open_session("agent"), Err(GateError::Sessions));
+        for _ in 0..4 {
+            gate.begin("agent", 1, 1, 0, false).unwrap();
+        }
+        assert_eq!(gate.begin("agent", 1, 1, 0, false), Err(GateError::Inflight));
+        assert_eq!(gate.begin("agent", 1, 1, 30_001, false), Err(GateError::Timeout));
+        let mut global = Gateway::new();
+        for index in 0..8 {
+            for _ in 0..4 {
+                global.begin(&format!("g{index}"), 1, 0, 0, false).unwrap();
+            }
+        }
+        assert_eq!(global.begin("overflow", 1, 0, 0, false), Err(GateError::Global));
+        let mut heavy = Gateway::new();
+        heavy.begin("agent", 1, BYTE_BUDGET, 0, false).unwrap();
+        heavy.end("agent", false);
+        assert_eq!(heavy.begin("agent", 1, 1, 0, false), Err(GateError::Bytes));
+    }
+
+    #[test]
+    fn rate_lock_epoch_and_grep_are_fail_closed() {
+        let mut gate = Gateway::new();
+        for _ in 0..30 {
+            gate.begin("agent", 1, 0, 0, false).unwrap();
+            gate.end("agent", false);
+        }
+        assert_eq!(gate.begin("agent", 1, 0, 0, false), Err(GateError::Rate));
+        gate.advance(1_000);
+        gate.begin("agent", 1, 0, 0, false).unwrap();
+        gate.end("agent", false);
+
+        for _ in 0..20 {
+            gate.fail_auth("agent");
+        }
+        assert_eq!(gate.begin("agent", 1, 0, 0, false), Err(GateError::Locked));
+        gate.advance(LOCK_MS);
+        gate.begin("agent", 1, 0, 0, false).unwrap();
+        gate.end("agent", false);
+        assert_eq!(gate.begin("agent", 0, 0, 0, false), Err(GateError::StaleEpoch));
+
+        gate.begin("agent", 1, 0, 0, true).unwrap();
+        assert_eq!(gate.begin("other", 1, 0, 0, true), Err(GateError::Grep));
+        gate.end("agent", true);
+        gate.begin("other", 1, 0, 0, true).unwrap();
     }
 }
