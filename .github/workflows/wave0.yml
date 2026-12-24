@@ -32,6 +32,9 @@ jobs:
       - name: Negative gate
         run: bash scripts/negative-gate.sh
 
+      - name: Install OpenSpec CLI
+        run: npm ci
+
       - name: OpenSpec validate
         run: bash scripts/run-openspec.sh
 
