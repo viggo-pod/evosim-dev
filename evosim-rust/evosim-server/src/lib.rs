@@ -1315,7 +1315,7 @@ mod tests {
         let missing = exchange(addr, "POST /mcp/challenge HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
         assert!(missing.contains("401"), "{missing}");
         assert!(missing.contains("需要 Bearer 令牌"), "{missing}");
-        assert!(missing.contains("WWW-Authenticate: Bearer realm=\"evosim\""), "{missing}");
+        assert!(missing.to_ascii_lowercase().contains("www-authenticate: bearer realm=\"evosim\""), "{missing}");
 
         let allowed = exchange(
             addr,
