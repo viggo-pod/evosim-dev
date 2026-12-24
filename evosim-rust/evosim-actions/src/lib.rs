@@ -2,8 +2,8 @@
 
 mod strategy;
 pub use strategy::{
-    AgentStrategy, ConfirmEach, FreeLayout, LayoutStrategy, LexicalOrder, LlmStep, SearchStrategy,
-    StrategyContract, WorkflowStepStrategy,
+    resolve, AgentStrategy, CodeStep, ConfirmEach, FreeLayout, HierarchyLayout, LayoutStrategy, LexicalOrder,
+    LlmStep, PlanOnly, ReverseOrder, SearchStrategy, StrategyContract, WorkflowStepStrategy,
 };
 
 use std::collections::{HashMap, HashSet, VecDeque};

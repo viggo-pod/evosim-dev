@@ -50,6 +50,8 @@ pub fn store_router(store: Store) -> Router {
         .route("/db/judge/pair", post(db_pair))
         .route("/db/vector", post(db_vector))
         .route("/db/vector/search", post(db_vector_search))
+        .route("/db/session", post(db_session))
+        .route("/db/session/load", post(db_session_load))
         .with_state(state)
         .merge(wave1_router())
         .merge(wave2_router())
@@ -320,6 +322,49 @@ async fn db_vector_search(State(state): State<AppState>, Json(body): Json<Value>
             let hits = hits.into_iter().map(|(id, score)| json!({"id": id, "score": score})).collect::<Vec<_>>();
             (StatusCode::OK, Json(json!({"ok": true, "hits": hits}))).into_response()
         }
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
+    }
+}
+
+async fn db_session(State(state): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
+    let session_id = body.get("sessionId").and_then(Value::as_str).unwrap_or("");
+    let active_tab = body.get("activeTab").and_then(Value::as_str).unwrap_or("");
+    let tabs = body.get("tabs").cloned().unwrap_or(Value::Null);
+    let tabs_json = match serde_json::to_string(&tabs) {
+        Ok(text) => text,
+        Err(error) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error.to_string()}))).into_response();
+        }
+    };
+    let mut store = state.store.lock().await;
+    match store.save_session(session_id, &tabs_json, active_tab).await {
+        Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
+    }
+}
+
+async fn db_session_load(State(state): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
+    let session_id = body.get("sessionId").and_then(Value::as_str).unwrap_or("");
+    let mut store = state.store.lock().await;
+    match store.load_session(session_id).await {
+        Ok(None) => (StatusCode::OK, Json(json!({"ok": true, "session": null}))).into_response(),
+        Ok(Some((tabs_json, active_tab))) => match serde_json::from_str::<Value>(&tabs_json) {
+            Ok(tabs) => (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "session": {
+                        "sessionId": session_id,
+                        "tabs": tabs,
+                        "activeTab": active_tab,
+                    }
+                })),
+            )
+                .into_response(),
+            Err(_) => {
+                (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "会话标签不是 JSON"}))).into_response()
+            }
+        },
         Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
     }
 }
@@ -779,6 +824,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn workspace_session_round_trips_over_http() {
+        let path = std::env::temp_dir().join(format!("evosim-session-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let store = evosim_storage_sqlite::Store::open_file(&path).await.unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, store_router(store)).await;
+        });
+
+        let saved = exchange(
+            addr,
+            &post_json("/db/session", r#"{"sessionId":"main","tabs":[{"id":"a"}],"activeTab":"a"}"#),
+        )
+        .await;
+        assert!(saved.contains("200"), "{saved}");
+        assert!(saved.contains("\"ok\":true"), "{saved}");
+
+        let loaded = exchange(addr, &post_json("/db/session/load", r#"{"sessionId":"main"}"#)).await;
+        assert!(loaded.contains("200"), "{loaded}");
+        assert!(loaded.contains("a"), "{loaded}");
+        assert!(loaded.contains("\"id\":\"a\""), "{loaded}");
+
+        let missing = exchange(addr, &post_json("/db/session/load", r#"{"sessionId":"missing"}"#)).await;
+        assert!(missing.contains("\"session\":null"), "{missing}");
+
+        let empty = exchange(
+            addr,
+            &post_json("/db/session", r#"{"sessionId":"","tabs":[],"activeTab":""}"#),
+        )
+        .await;
+        assert!(empty.contains("400"), "{empty}");
+        assert!(empty.contains("会话缺少标识"), "{empty}");
+
+        let _ = std::fs::remove_file(&path);
+        let mut lance = path.as_os_str().to_os_string();
+        lance.push(".lance");
+        remove_dir_nofollow(&std::path::PathBuf::from(lance));
+    }
+
+    #[tokio::test]
     async fn a_run_is_compiled_once_and_then_replayed() {
         let path = std::env::temp_dir().join(format!("evosim-run-{}.sqlite", std::process::id()));
         let _ = std::fs::remove_file(&path);
@@ -1010,5 +1096,22 @@ mod tests {
             "POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         )
+    }
+
+    /// Deletes a directory tree. Symlinks are unlinked, never followed.
+    fn remove_dir_nofollow(path: &std::path::Path) {
+        let Ok(meta) = std::fs::symlink_metadata(path) else {
+            return;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            let _ = std::fs::remove_file(path);
+            return;
+        }
+        if let Ok(entries) = std::fs::read_dir(path) {
+            for entry in entries.flatten() {
+                remove_dir_nofollow(&entry.path());
+            }
+        }
+        let _ = std::fs::remove_dir(path);
     }
 }

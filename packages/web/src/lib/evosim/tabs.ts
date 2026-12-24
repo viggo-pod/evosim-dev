@@ -30,6 +30,25 @@ export function readTabSession(raw: string | null): { tabs: WorkspaceTab[]; acti
   }
 }
 
+/** Body for POST /db/session. The server names the active id `activeTab`. */
+export function sessionRequest(tabs: WorkspaceTab[], activeTabId: string) {
+  return { sessionId: "main", tabs, activeTab: activeTabId };
+}
+
+/** Parse POST /db/session/load. Never throws. */
+export function readServerSession(body: unknown): { tabs: WorkspaceTab[]; activeTabId: string } | null {
+  if (!body || typeof body !== "object") return null;
+  const root = body as { ok?: unknown; session?: unknown };
+  if (root.ok !== true || !root.session || typeof root.session !== "object") return null;
+  const session = root.session as { tabs?: unknown; activeTab?: unknown };
+  if (!Array.isArray(session.tabs)) return null;
+  const tabs = session.tabs.filter(isWorkspaceTab);
+  if (tabs.length === 0) return null;
+  const active = tabs.find((tab) => tab.id === session.activeTab) ?? tabs[0];
+  if (!active) return null;
+  return { tabs, activeTabId: active.id };
+}
+
 export function reorderTabs(tabs: WorkspaceTab[], fromId: string, toId: string) {
   const next = [...tabs];
   const from = next.findIndex((tab) => tab.id === fromId);

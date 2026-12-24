@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { closeTabByButton, detachTab, readTabSession, reorderTabs } from "./tabs.ts";
+import { closeTabByButton, detachTab, readServerSession, readTabSession, reorderTabs, sessionRequest } from "./tabs.ts";
 import type { WorkspaceTab } from "./types.ts";
 
 const tabs: WorkspaceTab[] = [
@@ -50,5 +50,64 @@ describe("workspace tabs", () => {
     const pinned = detachTab(tabs, "a");
     assert.equal(pinned.detached, null);
     assert.equal(pinned.remaining, tabs);
+  });
+
+  it("round-trips a server session through activeTab", () => {
+    const request = sessionRequest(tabs, "b");
+    assert.deepEqual(request, { sessionId: "main", tabs, activeTab: "b" });
+    assert.deepEqual(readServerSession({ ok: true, session: request }), {
+      tabs,
+      activeTabId: "b",
+    });
+  });
+
+  it("returns null for a null session or a failed response", () => {
+    assert.equal(readServerSession({ ok: true, session: null }), null);
+    assert.equal(readServerSession({ ok: false, session: null }), null);
+    assert.equal(
+      readServerSession({ ok: false, session: { sessionId: "main", tabs, activeTab: "a" } }),
+      null,
+    );
+    assert.equal(readServerSession(null), null);
+    assert.equal(readServerSession({ ok: true }), null);
+  });
+
+  it("drops a tab that is not a workspace tab", () => {
+    const restored = readServerSession({
+      ok: true,
+      session: {
+        sessionId: "main",
+        tabs: [tabs[0], { id: "bad" }, tabs[1]],
+        activeTab: "b",
+      },
+    });
+    assert.deepEqual(
+      restored?.tabs.map((tab) => tab.id),
+      ["a", "b"],
+    );
+    assert.equal(restored?.activeTabId, "b");
+    assert.equal(
+      readServerSession({
+        ok: true,
+        session: { sessionId: "main", tabs: [{ id: "bad" }], activeTab: "bad" },
+      }),
+      null,
+    );
+  });
+
+  it("falls back to the first valid tab when activeTab is not in the list", () => {
+    const restored = readServerSession({
+      ok: true,
+      session: {
+        sessionId: "main",
+        tabs: [{ id: "bad" }, tabs[2], tabs[0]],
+        activeTab: "missing",
+      },
+    });
+    assert.deepEqual(
+      restored?.tabs.map((tab) => tab.id),
+      ["c", "a"],
+    );
+    assert.equal(restored?.activeTabId, "c");
   });
 });

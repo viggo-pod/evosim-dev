@@ -14,7 +14,7 @@ import {
 import { fromCanvas } from "@/lib/evosim/engine/canvasExchange";
 import { searchHybrid, type Doc } from "@/lib/evosim/engine/hybrid";
 import { readLocale, readTheme, type Locale, type ThemeMode } from "@/lib/evosim/i18n";
-import { readTabSession, reorderTabs } from "@/lib/evosim/tabs";
+import { readServerSession, readTabSession, reorderTabs, sessionRequest } from "@/lib/evosim/tabs";
 import {
   bindMcp,
   pushCheckpoint,
@@ -174,7 +174,35 @@ function viewFor(objects: OntologyObject[], tags: Record<string, string[]>, quer
   return { hits, highlightedIds: hits.map((hit) => hit.objectId) };
 }
 
-export const useEvosim = create<State>((set, get) => ({
+export const useEvosim = create<State>((set, get) => {
+  if (typeof fetch === "function") {
+    try {
+      void fetch("/db/session/load", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sessionId: "main" }),
+      })
+        .then((response) => response.json())
+        .then((body: unknown) => {
+          const session = readServerSession(body);
+          if (!session) return;
+          const active = session.tabs.find((tab) => tab.id === session.activeTabId) ?? session.tabs[0];
+          if (!active) return;
+          const state = get();
+          set({
+            tabs: session.tabs,
+            activeTabId: session.activeTabId,
+            layout: active.layout,
+            query: active.query,
+            ...viewFor(state.objects, state.tags, active.query, state.role),
+          });
+        })
+        .catch(() => {});
+    } catch {
+      // Keep the sessionStorage tabs already copied into memory.
+    }
+  }
+  return {
   objects: initialObjects,
   tags: { ...ORDER_TAGS },
   selectedId: "order-service",
@@ -674,7 +702,29 @@ export const useEvosim = create<State>((set, get) => ({
     localStorage.setItem("evosim.locale", locale);
     set({ locale });
   },
-}));
+  };
+});
+
+function persistTabs(tabs: WorkspaceTab[], activeTabId: string) {
+  if (typeof sessionStorage !== "undefined") {
+    sessionStorage.setItem("evosim.tabs", JSON.stringify({ tabs, activeTabId }));
+  }
+  if (typeof fetch !== "function") return;
+  try {
+    void fetch("/db/session", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(sessionRequest(tabs, activeTabId)),
+    }).catch(() => {});
+  } catch {
+    // Ignore a missing or throwing fetch. sessionStorage already has the tabs.
+  }
+}
+
+useEvosim.subscribe((state, previous) => {
+  if (state.tabs === previous.tabs && state.activeTabId === previous.activeTabId) return;
+  persistTabs(state.tabs, state.activeTabId);
+});
 
 export function layoutEditable(layout: LayoutId) {
   return LAYOUTS.find((item) => item.id === layout)?.editable ?? false;
