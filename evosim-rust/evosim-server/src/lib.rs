@@ -39,6 +39,7 @@ pub fn store_router(store: Store) -> Router {
         .route("/db/run/resume", post(db_resume))
         .route("/db/subject", post(db_subject))
         .route("/db/judge", post(db_judge))
+        .route("/db/judge/pair", post(db_pair))
         .with_state(state)
 }
 
@@ -186,6 +187,24 @@ async fn db_judge(State(state): State<AppState>, Json(body): Json<Value>) -> imp
         Ok(judgment) => (
             StatusCode::OK,
             Json(json!({"ok": true, "verdict": judgment.verdict, "aggregate": judgment.aggregate})),
+        )
+            .into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
+    }
+}
+
+async fn db_pair(State(state): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
+    let left = body.get("left").and_then(Value::as_str).unwrap_or("");
+    let right = body.get("right").and_then(Value::as_str).unwrap_or("");
+    let mut store = state.store.lock().await;
+    match store.judge_pair(left, right).await {
+        Ok(judgment) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "verdict": judgment.verdict,
+                "winner": judgment.winner_id,
+            })),
         )
             .into_response(),
         Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
@@ -363,6 +382,8 @@ mod tests {
         assert!(subject.contains("200"), "{subject}");
         let judged = exchange(addr, &post_json("/db/judge", r#"{"id":"pay"}"#)).await;
         assert!(judged.contains("\"verdict\":\"warning\""), "{judged}");
+        let paired = exchange(addr, &post_json("/db/judge/pair", r#"{"left":"pay","right":"order"}"#)).await;
+        assert!(paired.contains("\"winner\":\"pay\""), "{paired}");
         let _ = std::fs::remove_file(&path);
     }
 

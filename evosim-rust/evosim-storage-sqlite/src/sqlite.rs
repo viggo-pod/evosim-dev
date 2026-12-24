@@ -4,7 +4,7 @@ use std::str::FromStr;
 use evosim_auth::{authorize_write, OpAuth, Role, WriteDeny};
 use evosim_content_id::identity_from_bytes;
 use evosim_fs_guard::protection_reason;
-use evosim_judge::{judge_t1, Subject, Verdict};
+use evosim_judge::{judge_t1, judge_t3, Subject, Verdict};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, Row, SqliteConnection};
 
@@ -21,6 +21,7 @@ pub struct StoredJudgment {
     pub verdict: String,
     pub aggregate: f64,
     pub note: String,
+    pub winner_id: Option<String>,
 }
 
 pub struct Store {
@@ -358,6 +359,44 @@ impl Store {
             verdict: verdict.to_string(),
             aggregate: judgment.aggregate,
             note: judgment.note,
+            winner_id: None,
+        })
+    }
+
+    pub async fn judge_pair(&mut self, left_id: &str, right_id: &str) -> Result<StoredJudgment, SnapshotError> {
+        if left_id == right_id {
+            return Err(SnapshotError::Database("不能和自己比".to_string()));
+        }
+        let subjects = self.subjects().await?;
+        let Some(left) = subjects.iter().find(|item| item.id == left_id).cloned() else {
+            return Err(SnapshotError::Database("对象不存在".to_string()));
+        };
+        let Some(right) = subjects.iter().find(|item| item.id == right_id).cloned() else {
+            return Err(SnapshotError::Database("对象不存在".to_string()));
+        };
+        let judgment = judge_t3(&left, &right, &subjects);
+        let verdict = match judgment.verdict {
+            Verdict::Passed => "passed",
+            Verdict::PassedWithWarnings => "warning",
+            Verdict::Failed => "failed",
+        };
+        let winner_id = judgment.winner_id.clone();
+        sqlx::query(
+            "INSERT INTO judgments (object_id, kind, aggregate, verdict, note, winner_id) VALUES (?, 'T3', ?, ?, ?, ?)",
+        )
+        .bind(left_id)
+        .bind(judgment.aggregate)
+        .bind(verdict)
+        .bind(&judgment.note)
+        .bind(&winner_id)
+        .execute(&mut self.conn)
+        .await
+        .map_err(db)?;
+        Ok(StoredJudgment {
+            verdict: verdict.to_string(),
+            aggregate: judgment.aggregate,
+            note: judgment.note,
+            winner_id,
         })
     }
 
@@ -595,7 +634,9 @@ const MIGRATION_7: [&str; 4] = [
     )",
 ];
 
-const MIGRATIONS: [&'static [&'static str]; 7] = [
+const MIGRATION_8: [&str; 1] = ["ALTER TABLE judgments ADD COLUMN winner_id TEXT"];
+
+const MIGRATIONS: [&'static [&'static str]; 8] = [
     &MIGRATION_1,
     &MIGRATION_2,
     &MIGRATION_3,
@@ -603,6 +644,7 @@ const MIGRATIONS: [&'static [&'static str]; 7] = [
     &MIGRATION_5,
     &MIGRATION_6,
     &MIGRATION_7,
+    &MIGRATION_8,
 ];
 
 async fn migrate(conn: &mut SqliteConnection) -> Result<(), SnapshotError> {
@@ -779,10 +821,10 @@ mod tests {
     async fn migrations_apply_once_and_reject_a_newer_database() {
         let path = dest("mig");
         let mut store = Store::open_file(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 7);
+        assert_eq!(store.schema_version().await.unwrap(), 8);
         drop(store);
         let mut again = Store::open_existing(&path).await.unwrap();
-        assert_eq!(again.schema_version().await.unwrap(), 7);
+        assert_eq!(again.schema_version().await.unwrap(), 8);
         drop(again);
         let options = SqliteConnectOptions::from_str(&format!("sqlite:{}", path.display())).unwrap();
         let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
@@ -823,7 +865,7 @@ mod tests {
         drop(conn);
 
         let mut store = Store::open_existing(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 7);
+        assert_eq!(store.schema_version().await.unwrap(), 8);
         let row: (String, i64, String) = sqlx::query_as("SELECT title, revision, kind FROM objects WHERE object_id = 'pay'")
             .fetch_one(&mut store.conn)
             .await
@@ -977,6 +1019,13 @@ mod tests {
         assert!((judgment.aggregate - 77.333).abs() < 0.001);
         let bare = store.judge_saved("order").await.unwrap();
         assert_eq!(bare.verdict, "failed");
+        let compared = store.judge_pair("pay", "order").await.unwrap();
+        assert_eq!(compared.verdict, "passed");
+        assert_eq!(compared.winner_id.as_deref(), Some("pay"));
+        assert_eq!(
+            store.judge_pair("pay", "pay").await.unwrap_err(),
+            SnapshotError::Database("不能和自己比".into())
+        );
         let _ = std::fs::remove_file(&path);
     }
 }
