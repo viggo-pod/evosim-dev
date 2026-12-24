@@ -3,7 +3,7 @@
 
 mod sqlite;
 
-pub use sqlite::{check_snapshot, ContentIdentity, Store};
+pub use sqlite::{check_snapshot, ContentIdentity, Store, StoredHit};
 
 pub const QUIESCENT_BLOCKERS: [&str; 13] = [
     "active_write_turn",

@@ -3,10 +3,17 @@ use std::str::FromStr;
 
 use evosim_auth::{authorize_write, OpAuth, Role, WriteDeny};
 use evosim_content_id::identity_from_bytes;
+use evosim_fs_guard::protection_reason;
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, Row, SqliteConnection};
 
 use crate::{assert_quiescent, SnapshotError};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredHit {
+    pub id: String,
+    pub title: String,
+}
 
 pub struct Store {
     conn: SqliteConnection,
@@ -168,6 +175,9 @@ impl Store {
     }
 
     pub async fn bind_file(&mut self, object_id: &str, path: &str, bytes: &[u8]) -> Result<(), SnapshotError> {
+        if let Some(reason) = protection_reason(path) {
+            return Err(SnapshotError::Database(reason));
+        }
         let identity = identity_from_bytes(path, bytes).map_err(|_| SnapshotError::Database("空文件".to_string()))?;
         self.set_identity(
             object_id,
@@ -179,6 +189,41 @@ impl Store {
             },
         )
         .await
+    }
+
+    pub async fn search_text(&mut self, query: &str) -> Result<Vec<StoredHit>, SnapshotError> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        if fts_query_ok(query) {
+            let rows = sqlx::query(
+                "SELECT o.object_id, o.title
+                 FROM fts_body
+                 JOIN objects o ON o.rowid = fts_body.rowid
+                 WHERE fts_body MATCH ?
+                 ORDER BY o.object_id",
+            )
+            .bind(query)
+            .fetch_all(&mut self.conn)
+            .await
+            .map_err(db)?;
+            if !rows.is_empty() {
+                return rows_to_hits(rows);
+            }
+        }
+        let pattern = like_pattern(query);
+        let rows = sqlx::query(
+            "SELECT object_id, title FROM objects
+             WHERE title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\'
+             ORDER BY object_id",
+        )
+        .bind(&pattern)
+        .bind(&pattern)
+        .fetch_all(&mut self.conn)
+        .await
+        .map_err(db)?;
+        rows_to_hits(rows)
     }
 
     pub async fn commit_authorized(
@@ -397,6 +442,33 @@ pub async fn check_snapshot(path: &Path) -> Result<(), SnapshotError> {
     Ok(())
 }
 
+fn fts_query_ok(query: &str) -> bool {
+    query.chars().count() >= 3 && !query.chars().any(|ch| matches!(ch, '"' | '\'' | '*' | ':' | '-' | '(' | ')'))
+}
+
+fn like_pattern(query: &str) -> String {
+    let mut pattern = String::from("%");
+    for ch in query.chars() {
+        if matches!(ch, '%' | '_' | '\\') {
+            pattern.push('\\');
+        }
+        pattern.push(ch);
+    }
+    pattern.push('%');
+    pattern
+}
+
+fn rows_to_hits(rows: Vec<sqlx::sqlite::SqliteRow>) -> Result<Vec<StoredHit>, SnapshotError> {
+    let mut hits = Vec::with_capacity(rows.len());
+    for row in rows {
+        hits.push(StoredHit {
+            id: row.try_get(0).map_err(db)?,
+            title: row.try_get(1).map_err(db)?,
+        });
+    }
+    Ok(hits)
+}
+
 fn parse_role(value: &str) -> Role {
     match value {
         "designer" => Role::Designer,
@@ -609,6 +681,23 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(revision, 4);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn protected_paths_are_refused_and_text_search_hits_the_body() {
+        let path = dest("find");
+        let mut store = Store::open_file(&path).await.unwrap();
+        store
+            .replace_docs(&[("pay", "支付", "支付网关"), ("order", "订单", "订单服务")])
+            .await
+            .unwrap();
+        let hits = store.search_text("支付网").await.unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, "pay");
+        assert!(store.search_text("没有这个词").await.unwrap().is_empty());
+        let blocked = store.bind_file("pay", "AGENTS.md", b"pay").await.unwrap_err();
+        assert!(matches!(blocked, SnapshotError::Database(reason) if reason.contains("受保护")));
         let _ = std::fs::remove_file(&path);
     }
 }
