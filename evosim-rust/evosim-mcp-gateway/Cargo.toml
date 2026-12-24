@@ -7,5 +7,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-rmcp = { workspace = true }
+rmcp = { workspace = true, features = ["client"] }
+tokio = { workspace = true }
 tokio-util = { workspace = true }

@@ -128,6 +128,29 @@ pub fn eval_computed(expr: &str, values: &[i64]) -> Result<i64, String> {
     Ok(values.iter().sum())
 }
 
+pub fn apply_close_gap(
+    object: &mut OntologyObject,
+    assigned_to: &str,
+    priority: &str,
+    due_date: &str,
+) -> Result<(), &'static str> {
+    if assigned_to.trim().is_empty() {
+        return Err("参数不合法");
+    }
+    set_property(&mut object.properties, "assignedTo", assigned_to);
+    set_property(&mut object.properties, "priority", priority);
+    set_property(&mut object.properties, "dueDate", due_date);
+    Ok(())
+}
+
+fn set_property(properties: &mut Vec<(String, String)>, key: &str, value: &str) {
+    if let Some((_, existing)) = properties.iter_mut().find(|(name, _)| name == key) {
+        *existing = value.to_string();
+    } else {
+        properties.push((key.to_string(), value.to_string()));
+    }
+}
+
 /// Validates `instance` against a JSON Schema document. Invalid input is an error.
 pub fn validate_min_json_schema(
     schema: &serde_json::Value,
@@ -432,6 +455,37 @@ mod tests {
         bare.source_path = None;
         bare.integrity_hash = None;
         assert_eq!(from_rdf(&to_rdf(&bare)).unwrap(), bare);
+    }
+
+    #[test]
+    fn close_gap_assigns_then_replaces_without_duplicating_or_touching_empty() {
+        let mut object = spec("支付");
+        object.properties = vec![("status".into(), "open".into())];
+        apply_close_gap(&mut object, "ada", "high", "2026-12-31").unwrap();
+        assert_eq!(
+            object.properties,
+            vec![
+                ("status".into(), "open".into()),
+                ("assignedTo".into(), "ada".into()),
+                ("priority".into(), "high".into()),
+                ("dueDate".into(), "2026-12-31".into()),
+            ]
+        );
+        apply_close_gap(&mut object, "grace", "low", "2027-01-01").unwrap();
+        assert_eq!(
+            object.properties,
+            vec![
+                ("status".into(), "open".into()),
+                ("assignedTo".into(), "grace".into()),
+                ("priority".into(), "low".into()),
+                ("dueDate".into(), "2027-01-01".into()),
+            ]
+        );
+        assert_eq!(object.properties.iter().filter(|(key, _)| key == "assignedTo").count(), 1);
+        let untouched = object.properties.clone();
+        assert_eq!(apply_close_gap(&mut object, "   ", "p0", "today").unwrap_err(), "参数不合法");
+        assert_eq!(apply_close_gap(&mut object, "", "p0", "today").unwrap_err(), "参数不合法");
+        assert_eq!(object.properties, untouched);
     }
 
     #[test]

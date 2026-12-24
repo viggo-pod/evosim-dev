@@ -446,3 +446,17 @@ export function runWave4Acceptance(objects: OntologyObject[]): AcceptanceRow[] {
     },
   ];
 }
+
+/** Writes a close-gap assignment onto one object. A blank assignee changes nothing. */
+export function applyCloseGap(
+  object: OntologyObject,
+  assignedTo: string,
+  priority: string,
+  dueDate: string,
+): OntologyObject | null {
+  if (assignedTo.trim() === "") return null;
+  return {
+    ...object,
+    properties: { ...object.properties, assignedTo, priority, dueDate },
+  };
+}

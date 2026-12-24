@@ -142,6 +142,9 @@ export type OntologyObject = {
     status: ObjectStatus;
     summary: string;
     completion?: number;
+    assignedTo?: string;
+    priority?: string;
+    dueDate?: string;
   };
   relations: Relation[];
   sources: SourceRef[];

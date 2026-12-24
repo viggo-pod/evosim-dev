@@ -149,6 +149,75 @@ fn has_cycle(steps: &[Step]) -> bool {
     (0..steps.len()).any(|index| visit(index, steps, &mut color))
 }
 
+pub const STEP_KINDS: [&str; 5] = ["llm", "retrieve", "tool", "condition", "code"];
+
+pub struct TypedStep {
+    pub id: String,
+    pub kind: String,
+    pub needs: Vec<String>,
+}
+
+pub fn compile_typed(steps: &[TypedStep], allowed_roots: &[&str]) -> Result<Vec<String>, &'static str> {
+    for step in steps {
+        if !STEP_KINDS.contains(&step.kind.as_str()) {
+            return Err("未知步骤类型");
+        }
+    }
+    let plain: Vec<Step> = steps
+        .iter()
+        .map(|step| Step { id: step.id.clone(), needs: step.needs.clone() })
+        .collect();
+    let order = compile(&plain)?;
+    if !allowed_roots.is_empty() {
+        for step in steps {
+            if step.needs.is_empty() && !allowed_roots.contains(&step.id.as_str()) {
+                return Err("起点不在允许集合");
+            }
+        }
+    }
+    Ok(order)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepOutput {
+    pub id: String,
+    pub kind: String,
+    pub status: &'static str,
+    pub detail: String,
+}
+
+/// Runs a compiled workflow locally. `llm` has no model. `code` is never executed.
+pub fn run_typed(steps: &[TypedStep], allowed_roots: &[&str], docs: &[(&str, &str)]) -> Result<Vec<StepOutput>, &'static str> {
+    let order = compile_typed(steps, allowed_roots)?;
+    let mut outputs = Vec::new();
+    for id in order {
+        let step = steps.iter().find(|step| step.id == id).ok_or("缺少依赖")?;
+        let (status, detail) = match step.kind.as_str() {
+            "llm" => ("degraded", "未加载语言模型".to_string()),
+            "retrieve" => {
+                let hits = docs
+                    .iter()
+                    .filter(|(_, text)| text.contains(step.id.as_str()))
+                    .map(|(doc_id, _)| (*doc_id).to_string())
+                    .collect::<Vec<_>>();
+                ("done", hits.join(","))
+            }
+            "tool" => ("refused", "工具未注册".to_string()),
+            "condition" => {
+                if step.needs.is_empty() {
+                    ("refused", "条件缺少依赖".to_string())
+                } else {
+                    ("done", step.needs.join(","))
+                }
+            }
+            "code" => ("refused", "拒绝执行任意代码".to_string()),
+            _ => return Err("未知步骤类型"),
+        };
+        outputs.push(StepOutput { id: step.id.clone(), kind: step.kind.clone(), status, detail });
+    }
+    Ok(outputs)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SuggestionNode {
     pub id: String,
@@ -602,5 +671,53 @@ mod tests {
         assert_eq!(opened[1].id, "act-3");
         assert_eq!(opened[1].assigned_to.as_deref(), Some("ada"));
         assert_eq!(catalog.actions[1..], opened);
+    }
+
+    fn typed(id: &str, kind: &str, needs: &[&str]) -> TypedStep {
+        TypedStep { id: id.into(), kind: kind.into(), needs: needs.iter().map(|need| (*need).to_string()).collect() }
+    }
+
+    #[test]
+    fn compile_typed_orders_llm_before_code_that_needs_it() {
+        let steps = [typed("llm", "llm", &[]), typed("code", "code", &["llm"])];
+        assert_eq!(compile_typed(&steps, &["llm"]).unwrap(), vec!["llm".to_string(), "code".to_string()]);
+    }
+
+    #[test]
+    fn compile_typed_rejects_an_unknown_kind() {
+        assert_eq!(compile_typed(&[typed("run", "shell", &[])], &[]).unwrap_err(), "未知步骤类型");
+    }
+
+    #[test]
+    fn compile_typed_rejects_a_root_outside_the_allowed_set() {
+        assert_eq!(compile_typed(&[typed("code", "code", &[])], &["llm"]).unwrap_err(), "起点不在允许集合");
+    }
+
+    #[test]
+    fn compile_typed_rejects_a_cycle() {
+        let steps = [typed("a", "llm", &["b"]), typed("b", "retrieve", &["a"])];
+        assert_eq!(compile_typed(&steps, &[]).unwrap_err(), "工作流存在环");
+    }
+
+    #[test]
+    fn compile_typed_allows_any_root_when_the_allow_list_is_empty() {
+        let steps = [typed("code", "code", &[])];
+        assert_eq!(compile_typed(&steps, &[]).unwrap(), vec!["code".to_string()]);
+    }
+
+    #[test]
+    fn run_typed_degrades_llm_refuses_code_and_retrieves_a_doc() {
+        let steps = [
+            typed("llm", "llm", &[]),
+            typed("支付", "retrieve", &["llm"]),
+            typed("code", "code", &["支付"]),
+        ];
+        let ran = run_typed(&steps, &["llm"], &[("pay", "支付网关")]).unwrap();
+        assert_eq!(ran[0].status, "degraded");
+        assert_eq!(ran[0].detail, "未加载语言模型");
+        assert_eq!(ran[1].status, "done");
+        assert_eq!(ran[1].detail, "pay");
+        assert_eq!(ran[2].status, "refused");
+        assert_eq!(ran[2].detail, "拒绝执行任意代码");
     }
 }

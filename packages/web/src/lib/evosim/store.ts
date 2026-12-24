@@ -13,6 +13,7 @@ import {
 } from "@/lib/evosim/engine";
 import { fromCanvas } from "@/lib/evosim/engine/canvasExchange";
 import { searchHybrid, type Doc } from "@/lib/evosim/engine/hybrid";
+import { applyCloseGap } from "@/lib/evosim/engine/wave4";
 import { readLocale, readTheme, type Locale, type ThemeMode } from "@/lib/evosim/i18n";
 import { readServerSession, readTabSession, reorderTabs, sessionRequest } from "@/lib/evosim/tabs";
 import {
@@ -101,6 +102,7 @@ type State = {
   moveNode: (id: string, x: number, y: number) => void;
   trySetTitle: (id: string, title: string) => void;
   trySetStatus: (id: string, status: OntologyObject["properties"]["status"]) => void;
+  writeCloseGap: (id: string, assignedTo: string, priority: string, dueDate: string) => boolean;
   tryAddRelation: (fromId: string, kind: RelationKind, targetId: string, label?: string) => void;
   setObjectTags: (id: string, tags: string[]) => void;
   writeFile: (text: string) => void;
@@ -320,6 +322,25 @@ export const useEvosim = create<State>((set, get) => {
       ...viewFor(next, get().tags, get().query, get().role),
       notice: "状态已更新，父系统完成度已重算。",
     });
+  },
+  writeCloseGap: (id, assignedTo, priority, dueDate) => {
+    let wrote = false;
+    const objects = get().objects.map((object) => {
+      if (object.objectId !== id) return object;
+      const next = applyCloseGap(object, assignedTo, priority, dueDate);
+      if (!next) return object;
+      wrote = true;
+      return next;
+    });
+    if (!wrote) return false;
+    const next = recompute(objects);
+    set({
+      objects: next,
+      diagnostics: diagnose(next),
+      ...viewFor(next, get().tags, get().query, get().role),
+      notice: "缺口已回写到本体。",
+    });
+    return true;
   },
   tryAddRelation: (fromId, kind, targetId, label) => {
     const next = get().objects.map((object) =>

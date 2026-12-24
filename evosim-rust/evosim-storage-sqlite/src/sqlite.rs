@@ -5,6 +5,7 @@ use evosim_auth::{authorize_write, OpAuth, Role, WriteDeny};
 use evosim_content_id::identity_from_bytes;
 use evosim_fs_guard::protection_reason;
 use evosim_judge::{judge_t1, judge_t3, Subject, Verdict};
+use evosim_ontology::{apply_close_gap, OntologyObject};
 use evosim_vector_index::{IndexError, LanceStore};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, Row, SqliteConnection};
@@ -624,6 +625,72 @@ impl Store {
         .await
         .map_err(db)?;
         Ok(())
+    }
+
+    /// Writes assignedTo, priority, and dueDate onto the stored ontology object.
+    pub async fn close_gap_object(
+        &mut self,
+        object_id: &str,
+        assigned_to: &str,
+        priority: &str,
+        due_date: &str,
+    ) -> Result<String, SnapshotError> {
+        let row = sqlx::query(
+            "SELECT object_type, domain, title, properties_json, source_path, integrity_hash, access
+             FROM ontology_objects WHERE object_id = ?",
+        )
+        .bind(object_id)
+        .fetch_optional(&mut self.conn)
+        .await
+        .map_err(db)?;
+        let Some(row) = row else {
+            return Err(SnapshotError::Database("对象不存在".to_string()));
+        };
+        let object_type: String = row.try_get(0).map_err(db)?;
+        let domain: String = row.try_get(1).map_err(db)?;
+        let title: String = row.try_get(2).map_err(db)?;
+        let properties_json: String = row.try_get(3).map_err(db)?;
+        let source_path: Option<String> = row.try_get(4).map_err(db)?;
+        let integrity_hash: Option<String> = row.try_get(5).map_err(db)?;
+        let access: String = row.try_get(6).map_err(db)?;
+        let parsed: serde_json::Value = serde_json::from_str(&properties_json)
+            .map_err(|_| SnapshotError::Database("本体属性不是对象".to_string()))?;
+        let Some(map) = parsed.as_object() else {
+            return Err(SnapshotError::Database("本体属性不是对象".to_string()));
+        };
+        let mut properties = Vec::new();
+        for (key, value) in map {
+            let text = match value {
+                serde_json::Value::String(text) => text.clone(),
+                other => other.to_string(),
+            };
+            properties.push((key.clone(), text));
+        }
+        let mut object = OntologyObject {
+            id: object_id.to_string(),
+            object_type,
+            domain,
+            title,
+            properties,
+            relations: Vec::new(),
+            source_path,
+            integrity_hash,
+            access,
+        };
+        apply_close_gap(&mut object, assigned_to, priority, due_date)
+            .map_err(|reason| SnapshotError::Database(reason.to_string()))?;
+        let mut written = serde_json::Map::new();
+        for (key, value) in object.properties {
+            written.insert(key, serde_json::Value::String(value));
+        }
+        let encoded = serde_json::Value::Object(written).to_string();
+        sqlx::query("UPDATE ontology_objects SET properties_json = ? WHERE object_id = ?")
+            .bind(&encoded)
+            .bind(object_id)
+            .execute(&mut self.conn)
+            .await
+            .map_err(db)?;
+        Ok(encoded)
     }
 
     pub async fn link_ontology(&mut self, from_id: &str, kind: &str, to_id: &str) -> Result<(), SnapshotError> {
@@ -1346,5 +1413,32 @@ mod tests {
         }
         let _ = std::fs::remove_file(&link);
         let _ = std::fs::remove_file(&target);
+    }
+
+    #[tokio::test]
+    async fn close_gap_writes_properties_and_rejects_a_blank_assignee() {
+        let path = dest("gap");
+        let mut store = Store::open_file(&path).await.unwrap();
+        store
+            .save_ontology("pay", "spec", "document", "支付", r#"{"status":"open"}"#, None, None, "read")
+            .await
+            .unwrap();
+        let written = store.close_gap_object("pay", "ada", "high", "2026-12-31").await.unwrap();
+        assert!(written.contains("\"assignedTo\":\"ada\""), "{written}");
+        assert!(written.contains("\"status\":\"open\""), "{written}");
+        let replaced = store.close_gap_object("pay", "grace", "low", "2027-01-01").await.unwrap();
+        assert!(replaced.contains("\"assignedTo\":\"grace\""), "{replaced}");
+        assert_eq!(replaced.matches("assignedTo").count(), 1, "{replaced}");
+        match store.close_gap_object("pay", "  ", "high", "today").await {
+            Err(error) => assert_eq!(error, SnapshotError::Database("参数不合法".into())),
+            Ok(value) => panic!("空负责人应拒绝: {value}"),
+        }
+        match store.close_gap_object("missing", "ada", "high", "today").await {
+            Err(error) => assert_eq!(error, SnapshotError::Database("对象不存在".into())),
+            Ok(value) => panic!("缺少对象应拒绝: {value}"),
+        }
+        drop(store);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(super::lance_path(&path));
     }
 }

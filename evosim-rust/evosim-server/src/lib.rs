@@ -6,14 +6,14 @@ use axum::extract::{Json, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Router, response::IntoResponse};
-use evosim_actions::{compile, impact, submit_steps, Step, WeightedEdge};
+use evosim_actions::{compile, impact, run_typed, submit_steps, Step, TypedStep, WeightedEdge};
 use evosim_auth::{Epoch, OpAuth};
 use evosim_canvas_exchange::{layout_editable, pick_engine, place};
 use evosim_fs_guard::{still_inside, WriteTurn};
 use evosim_grounding::associate;
 use evosim_mcp_gateway::{bind_address, GateError};
 use evosim_ontology::{to_rdf, upgrade_node_index, validate, OntologyObject, SchemaRegistry};
-use evosim_search::{embedding_status, grep_lines, relation_path, rrf_order, search, Access, Doc, SearchQuery, SearchStatus};
+use evosim_search::{embed_text, embedding_status, grep_lines, relation_path, rrf_order, search, Access, Doc, SearchQuery, SearchStatus, EMBED_MODEL};
 use evosim_storage_sqlite::{SnapshotError, Store};
 use serde_json::{json, Value};
 
@@ -52,6 +52,7 @@ pub fn store_router(store: Store) -> Router {
         .route("/db/vector/search", post(db_vector_search))
         .route("/db/session", post(db_session))
         .route("/db/session/load", post(db_session_load))
+        .route("/db/ontology/close-gap", post(db_close_gap))
         .with_state(state)
         .merge(wave1_router())
         .merge(wave2_router())
@@ -90,6 +91,7 @@ pub fn wave3_router() -> Router {
         .route("/auth/fence", post(auth_fence))
         .route("/impact", post(action_impact))
         .route("/submit", post(action_submit))
+        .route("/workflow/run", post(workflow_run))
         .with_state(state)
 }
 
@@ -369,6 +371,21 @@ async fn db_session_load(State(state): State<AppState>, Json(body): Json<Value>)
     }
 }
 
+async fn db_close_gap(State(state): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
+    let object_id = body.get("objectId").and_then(Value::as_str).unwrap_or("");
+    let assigned_to = body.get("assignedTo").and_then(Value::as_str).unwrap_or("");
+    let priority = body.get("priority").and_then(Value::as_str).unwrap_or("");
+    let due_date = body.get("dueDate").and_then(Value::as_str).unwrap_or("");
+    let mut store = state.store.lock().await;
+    match store.close_gap_object(object_id, assigned_to, priority, due_date).await {
+        Ok(properties) => {
+            let parsed = serde_json::from_str::<Value>(&properties).unwrap_or(Value::Null);
+            (StatusCode::OK, Json(json!({"ok": true, "objectId": object_id, "properties": parsed}))).into_response()
+        }
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
+    }
+}
+
 fn parse_steps(values: &Vec<Value>) -> Vec<Step> {
     values
         .iter()
@@ -586,11 +603,75 @@ async fn search_grep(Json(body): Json<Value>) -> impl IntoResponse {
 
 async fn search_embed(Json(body): Json<Value>) -> impl IntoResponse {
     let has_key = body.get("hasKey").and_then(Value::as_bool).unwrap_or(false);
+    let text = body.get("text").and_then(Value::as_str).unwrap_or("");
     let status = match embedding_status(has_key) {
         SearchStatus::Ok => "ok",
         SearchStatus::Degraded => "degraded",
     };
-    (StatusCode::OK, Json(json!({"ok": true, "status": status}))).into_response()
+    let values = embed_text(text);
+    (
+        StatusCode::OK,
+        Json(json!({"ok": true, "status": status, "model": EMBED_MODEL, "values": values})),
+    )
+        .into_response()
+}
+
+fn typed_steps(body: &Value) -> Vec<TypedStep> {
+    body.get("steps")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    Some(TypedStep {
+                        id: item.get("id").and_then(Value::as_str)?.to_string(),
+                        kind: item.get("kind").and_then(Value::as_str)?.to_string(),
+                        needs: item
+                            .get("needs")
+                            .and_then(Value::as_array)
+                            .map(|needs| needs.iter().filter_map(|need| need.as_str().map(str::to_string)).collect())
+                            .unwrap_or_default(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+async fn workflow_run(Json(body): Json<Value>) -> impl IntoResponse {
+    let steps = typed_steps(&body);
+    let roots = body
+        .get("roots")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let root_refs = roots.iter().map(String::as_str).collect::<Vec<_>>();
+    let docs = body
+        .get("docs")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    Some((
+                        item.get("id").and_then(Value::as_str)?.to_string(),
+                        item.get("text").and_then(Value::as_str)?.to_string(),
+                    ))
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let doc_refs = docs.iter().map(|(id, text)| (id.as_str(), text.as_str())).collect::<Vec<_>>();
+    match run_typed(&steps, &root_refs, &doc_refs) {
+        Ok(outputs) => {
+            let steps = outputs
+                .into_iter()
+                .map(|step| json!({"id": step.id, "kind": step.kind, "status": step.status, "detail": step.detail}))
+                .collect::<Vec<_>>();
+            (StatusCode::OK, Json(json!({"ok": true, "engine": "evosim-actions", "steps": steps}))).into_response()
+        }
+        Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
+    }
 }
 
 async fn guard_inside(Json(body): Json<Value>) -> impl IntoResponse {
@@ -858,6 +939,17 @@ mod tests {
         assert!(empty.contains("400"), "{empty}");
         assert!(empty.contains("会话缺少标识"), "{empty}");
 
+        let saved_object = exchange(
+            addr,
+            &post_json(
+                "/db/ontology/close-gap",
+                r#"{"objectId":"missing","assignedTo":"ada","priority":"high","dueDate":"2026-12-31"}"#,
+            ),
+        )
+        .await;
+        assert!(saved_object.contains("400"), "{saved_object}");
+        assert!(saved_object.contains("对象不存在"), "{saved_object}");
+
         let _ = std::fs::remove_file(&path);
         let mut lance = path.as_os_str().to_os_string();
         lance.push(".lance");
@@ -1022,6 +1114,7 @@ mod tests {
         assert!(degraded.contains("200"), "{degraded}");
         assert!(degraded.contains("\"ok\":true"), "{degraded}");
         assert!(degraded.contains("\"status\":\"degraded\""), "{degraded}");
+        assert!(degraded.contains("\"model\":\"hash-32\""), "{degraded}");
     }
 
     #[tokio::test]
@@ -1089,6 +1182,23 @@ mod tests {
         let accepted = exchange(addr, &post_json("/submit", r#"{"schemaOk":true}"#)).await;
         assert!(accepted.contains("200"), "{accepted}");
         assert!(accepted.contains("\"steps\":[\"影响范围\",\"结构校验\",\"缺口分析\",\"变化总结\",\"联动报告\"]"), "{accepted}");
+
+        let ran = exchange(
+            addr,
+            &post_json(
+                "/workflow/run",
+                r#"{"roots":["llm"],"steps":[{"id":"llm","kind":"llm","needs":[]},{"id":"code","kind":"code","needs":["llm"]}],"docs":[]}"#,
+            ),
+        )
+        .await;
+        assert!(ran.contains("200"), "{ran}");
+        assert!(ran.contains("\"engine\":\"evosim-actions\""), "{ran}");
+        assert!(ran.contains("未加载语言模型"), "{ran}");
+        assert!(ran.contains("拒绝执行任意代码"), "{ran}");
+
+        let shell = exchange(addr, &post_json("/workflow/run", r#"{"steps":[{"id":"run","kind":"shell","needs":[]}]}"#)).await;
+        assert!(shell.contains("400"), "{shell}");
+        assert!(shell.contains("未知步骤类型"), "{shell}");
     }
 
     fn post_json(path: &str, body: &str) -> String {

@@ -11,6 +11,7 @@ evosim-auth = { path = "../evosim-auth" }
 evosim-content-id = { path = "../evosim-content-id" }
 evosim-fs-guard = { path = "../evosim-fs-guard" }
 evosim-judge = { path = "../evosim-judge" }
+evosim-ontology = { path = "../evosim-ontology" }
 evosim-vector-index = { path = "../evosim-vector-index" }
 serde_json = { workspace = true }
 sqlx = { workspace = true }

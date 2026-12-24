@@ -556,6 +556,32 @@ pub fn embedding_status(has_key: bool) -> SearchStatus {
     if has_key { SearchStatus::Ok } else { SearchStatus::Degraded }
 }
 
+/// Local hashing embedder. This is not a neural model and does not call a network.
+pub const EMBED_MODEL: &str = "hash-32";
+pub const EMBED_DIM: usize = 32;
+
+pub fn embed_text(text: &str) -> Vec<f32> {
+    let mut bins = [0f32; EMBED_DIM];
+    let bytes = text.as_bytes();
+    for (offset, &byte) in bytes.iter().enumerate() {
+        let mixed = (byte as usize).wrapping_mul(16777619) ^ offset;
+        let index = mixed % EMBED_DIM;
+        let sign = if mixed & 1 == 0 { 1.0 } else { -1.0 };
+        bins[index] += sign;
+    }
+    let mut norm = 0f32;
+    for value in bins {
+        norm += value * value;
+    }
+    norm = norm.sqrt();
+    if norm > 0.0 {
+        for value in &mut bins {
+            *value /= norm;
+        }
+    }
+    bins.to_vec()
+}
+
 pub fn domain_clusters(docs: &[Doc]) -> Vec<(String, usize)> {
     let mut counts = std::collections::BTreeMap::<String, usize>::new();
     for doc in docs {
@@ -857,6 +883,19 @@ mod tests {
     fn embedding_status_without_key_is_degraded() {
         assert_eq!(embedding_status(false), SearchStatus::Degraded);
         assert_eq!(embedding_status(true), SearchStatus::Ok);
+    }
+
+    #[test]
+    fn hash_embedder_is_stable_and_not_a_network_call() {
+        assert_eq!(EMBED_MODEL, "hash-32");
+        assert_eq!(EMBED_DIM, 32);
+        let once = embed_text("支付网关");
+        assert_eq!(once.len(), EMBED_DIM);
+        assert_eq!(once, embed_text("支付网关"));
+        assert_ne!(once, embed_text("订单服务"));
+        assert_eq!(embed_text(""), vec![0f32; EMBED_DIM]);
+        let norm: f32 = once.iter().map(|value| value * value).sum();
+        assert!((norm - 1.0).abs() < 1e-5, "{norm}");
     }
 
     #[test]

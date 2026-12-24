@@ -26,6 +26,7 @@ export function Wave4Panel() {
   const selectedId = useEvosim((state) => state.selectedId);
   const setImpactIds = useEvosim((state) => state.setImpactIds);
   const tryAddRelation = useEvosim((state) => state.tryAddRelation);
+  const writeCloseGap = useEvosim((state) => state.writeCloseGap);
   const toggleWave4 = useEvosim((state) => state.toggleWave4);
   const select = useEvosim((state) => state.select);
   const locale = useEvosim((state) => state.locale);
@@ -128,8 +129,17 @@ export function Wave4Panel() {
                   setNote(result.error);
                   return;
                 }
+                const wrote = writeCloseGap(item.nodeId, "workbench", "normal", "2026-12-31");
                 setHandled((current) => [...current, result.action.id]);
-                setNote(locale === "en" ? "Recorded an action. The graph was not changed." : "已记成动作，没有改图。");
+                setNote(
+                  wrote
+                    ? locale === "en"
+                      ? "Wrote the assignment onto the object."
+                      : "已把负责人写回本体。"
+                    : locale === "en"
+                      ? "Recorded an action. The object was not found."
+                      : "已记成动作，没有找到本体对象。",
+                );
               }}
             >
               {t(locale, "handle")}

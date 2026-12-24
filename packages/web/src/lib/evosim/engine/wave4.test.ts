@@ -15,9 +15,22 @@ import {
   runWave4Acceptance,
   sameImpact,
   startRun,
+  applyCloseGap,
 } from "./wave4.ts";
 
 describe("wave 4", () => {
+  it("writes a close-gap assignment onto the object and refuses a blank assignee", () => {
+    const object = ORDER_OBJECTS[0];
+    if (!object) throw new Error("missing object");
+    const written = applyCloseGap(object, "ada", "high", "2026-12-31");
+    assert.equal(written?.properties.assignedTo, "ada");
+    assert.equal(written?.properties.priority, "high");
+    assert.equal(written?.properties.dueDate, "2026-12-31");
+    assert.equal(written?.properties.status, object.properties.status);
+    assert.equal(applyCloseGap(object, "  ", "high", "today"), null);
+    assert.equal(object.properties.assignedTo, undefined);
+  });
+
   it("repeats the same downstream factors", () => {
     const first = propagate(ORDER_OBJECTS, "order-service");
     for (let index = 0; index < 100; index += 1) {

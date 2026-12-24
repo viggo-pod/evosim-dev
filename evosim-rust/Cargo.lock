@@ -1952,6 +1952,7 @@ name = "evosim-mcp-gateway"
 version = "0.1.0"
 dependencies = [
  "rmcp",
+ "tokio",
  "tokio-util",
 ]
 
@@ -1993,6 +1994,7 @@ dependencies = [
  "evosim-content-id",
  "evosim-fs-guard",
  "evosim-judge",
+ "evosim-ontology",
  "evosim-vector-index",
  "serde_json",
  "sqlx",
@@ -5221,6 +5223,7 @@ dependencies = [
  "sha2 0.11.3",
  "thiserror",
  "tokio",
+ "tokio-stream",
  "tokio-util",
  "tracing",
  "uuid",

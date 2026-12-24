@@ -252,7 +252,38 @@ impl OfflineServer {
     }
 }
 
-/// Cancels `token` when `elapsed_ms` is past `timeout_ms`. No socket is opened.
+/// In-memory MCP server. `get_info` is the initialize payload. No socket is opened.
+#[derive(Debug, Clone, Copy)]
+pub struct PipeServer;
+
+impl rmcp::ServerHandler for PipeServer {
+    fn get_info(&self) -> rmcp::model::ServerConfig {
+        rmcp::model::ServerConfig::new(rmcp::model::ServerCapabilities::builder().build())
+            .with_server_info(rmcp::model::Implementation::new(
+                "evosim-mcp-gateway",
+                env!("CARGO_PKG_VERSION"),
+            ))
+            .with_instructions("In-memory duplex. No socket.")
+    }
+}
+
+/// Speaks MCP initialize over a tokio duplex. Returns the server name from the handshake.
+pub async fn handshake_over_duplex() -> Result<String, String> {
+    let (server_io, client_io) = tokio::io::duplex(8 * 1024);
+    let server = tokio::spawn(async move { rmcp::serve_server(PipeServer, server_io).await });
+    let client = rmcp::serve_client((), client_io).await.map_err(|error| error.to_string())?;
+    let name = client
+        .peer_info()
+        .and_then(|info| info.server_info.clone())
+        .map(|info| info.name)
+        .unwrap_or_default();
+    drop(client);
+    let _ = server.await;
+    if name.is_empty() {
+        return Err("缺少服务名".to_string());
+    }
+    Ok(name)
+}
 pub fn cancel_on_timeout(token: &CancellationToken, elapsed_ms: u64, timeout_ms: u64) -> bool {
     if elapsed_ms > timeout_ms {
         token.cancel();
@@ -355,6 +386,12 @@ mod tests {
             Some("This crate does not open a socket.")
         );
         assert!(info.capabilities.tools.is_none());
+    }
+
+    #[tokio::test]
+    async fn initialize_travels_over_an_in_memory_duplex() {
+        let name = handshake_over_duplex().await.unwrap();
+        assert_eq!(name, "evosim-mcp-gateway");
     }
 
     #[test]
