@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = [
+    "evosim-content-id",
+    "evosim-fs-guard",
+    "evosim-auth",
+    "evosim-storage-sqlite",
+    "evosim-vector-index",
+    "evosim-search",
+    "evosim-canvas-exchange",
+    "evosim-mcp-gateway",
+    "evosim-actions",
+    "evosim-judge",
+]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.95"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace.dependencies]
+blake3 = "=1.5.5"

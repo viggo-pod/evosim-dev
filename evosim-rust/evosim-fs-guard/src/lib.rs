@@ -1,0 +1,189 @@
+//! Path guard, optimistic writes, and undo preflight.
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileSlot {
+    pub path: String,
+    pub revision: u64,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteError {
+    Protected(String),
+    Stale { latest: u64 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreflightFlag {
+    Changed,
+    Occupied,
+}
+
+pub fn fold_path(input: &str) -> String {
+    let mut out = String::new();
+    for ch in input.chars() {
+        if matches!(ch, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}') {
+            continue;
+        }
+        out.push(ch);
+    }
+    let folded = out.replace('\\', "/");
+    let mut parts = Vec::new();
+    for segment in folded.split('/') {
+        let stem = segment.split(':').next().unwrap_or("");
+        if !stem.is_empty() {
+            parts.push(stem.to_ascii_lowercase());
+        }
+    }
+    parts.join("/")
+}
+
+pub fn protection_reason(path: &str) -> Option<String> {
+    let folded = fold_path(path);
+    let parts: Vec<&str> = folded.split('/').filter(|part| !part.is_empty()).collect();
+    if parts.is_empty() {
+        return Some("空路径".to_string());
+    }
+    if parts.iter().any(|part| *part == ".git" || *part == "git~1") {
+        return Some("受保护路径：.git".to_string());
+    }
+    for window in parts.windows(2) {
+        if window == [".github", "workflows"] {
+            return Some("受保护路径：.github/workflows".to_string());
+        }
+        if window == [".cursor", "rules"] {
+            return Some("受保护路径：.cursor/rules".to_string());
+        }
+    }
+    let base = parts[parts.len() - 1];
+    const NAMES: &[&str] = &[".git", "agents.md", "claude.md", "skill.md", "gemini.md", "agent.md"];
+    if NAMES.contains(&base) {
+        return Some(format!("受保护路径：{base}"));
+    }
+    if base == ".env" || base.starts_with(".env.") || base.starts_with(".env~") {
+        return Some("受保护路径：.env*".to_string());
+    }
+    if is_short_protected(base) {
+        return Some(format!("受保护路径：8.3 短名 {base}"));
+    }
+    None
+}
+
+fn is_short_protected(name: &str) -> bool {
+    let Some((stem, rest)) = name.split_once('~') else {
+        return false;
+    };
+    if !(3..=6).contains(&stem.len()) || !stem.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+        return false;
+    }
+    let suffix = rest.split('.').next().unwrap_or("");
+    if suffix.is_empty() || !suffix.chars().all(|ch| ch.is_ascii_digit()) {
+        return false;
+    }
+    ["agents", "claude", "skill", "gemini", "agent", "git"]
+        .iter()
+        .any(|full| full.starts_with(stem))
+}
+
+pub fn conflict_name(path: &str, agent_id: &str) -> String {
+    let folded = path.replace('\\', "/");
+    let (dir, base) = match folded.rfind('/') {
+        Some(index) => (&folded[..=index], &folded[index + 1..]),
+        None => ("", folded.as_str()),
+    };
+    let (stem, ext) = match base.rfind('.') {
+        Some(index) if index > 0 => (&base[..index], &base[index..]),
+        _ => (base, ""),
+    };
+    let mut safe: String = agent_id
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '_' || *ch == '-')
+        .take(24)
+        .collect();
+    if safe.is_empty() {
+        safe = "agent".to_string();
+    }
+    format!("{dir}{stem}.conflict-{safe}{ext}")
+}
+
+pub fn try_write(file: &FileSlot, path: &str, text: &str, base_revision: u64) -> Result<FileSlot, WriteError> {
+    if let Some(reason) = protection_reason(path) {
+        return Err(WriteError::Protected(reason));
+    }
+    if fold_path(path) != fold_path(&file.path) {
+        return Err(WriteError::Protected("路径不在当前写槽内。".to_string()));
+    }
+    if base_revision != file.revision {
+        return Err(WriteError::Stale { latest: file.revision });
+    }
+    Ok(FileSlot {
+        path: file.path.clone(),
+        revision: file.revision + 1,
+        text: text.to_string(),
+    })
+}
+
+pub fn preflight_undo(expected_hash: &str, actual_hash: Option<&str>, path_occupied: bool) -> Result<(), PreflightFlag> {
+    if path_occupied {
+        return Err(PreflightFlag::Occupied);
+    }
+    match actual_hash {
+        Some(hash) if hash == expected_hash => Ok(()),
+        _ => Err(PreflightFlag::Changed),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::Path;
+
+    #[test]
+    fn blocks_protected_and_short_names() {
+        assert!(protection_reason("repo/.git/config").unwrap().contains(".git"));
+        assert!(protection_reason("AGENTS.md").unwrap().contains("agents.md"));
+        assert!(protection_reason(".env.local").unwrap().contains(".env"));
+        assert!(protection_reason("AGENT~1.MD").unwrap().contains("8.3"));
+        assert!(protection_reason("design/pay.md").is_none());
+    }
+
+    #[test]
+    fn rejects_a_stale_revision_without_changing_the_file() {
+        let file = FileSlot { path: "design/pay.md".into(), revision: 3, text: "old".into() };
+        assert_eq!(try_write(&file, "design/pay.md", "new", 2), Err(WriteError::Stale { latest: 3 }));
+        let next = try_write(&file, "design/pay.md", "new", 3).unwrap();
+        assert_eq!(next.revision, 4);
+        assert_eq!(next.text, "new");
+    }
+
+    #[test]
+    fn names_a_conflict_copy_and_preflights_undo() {
+        assert_eq!(conflict_name("design/pay.md", "agent b"), "design/pay.conflict-agentb.md");
+        assert_eq!(preflight_undo("abc", Some("abc"), false), Ok(()));
+        assert_eq!(preflight_undo("abc", Some("zzz"), false), Err(PreflightFlag::Changed));
+        assert_eq!(preflight_undo("abc", Some("abc"), true), Err(PreflightFlag::Occupied));
+    }
+
+    #[test]
+    fn workspace_manifests_do_not_name_forbidden_hosts() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut seen = 0;
+        for entry in fs::read_dir(&root).unwrap() {
+            let path = entry.unwrap().path().join("Cargo.toml");
+            if !path.is_file() {
+                continue;
+            }
+            seen += 1;
+            let text = fs::read_to_string(&path).unwrap().to_ascii_lowercase();
+            for banned in ["tauri", "sea-orm", "specta", "sd-core"] {
+                assert!(!text.contains(banned), "{} mentions {banned}", path.display());
+            }
+        }
+        let workspace = fs::read_to_string(root.join("Cargo.toml")).unwrap().to_ascii_lowercase();
+        for banned in ["tauri", "sea-orm", "specta", "sd-core"] {
+            assert!(!workspace.contains(banned));
+        }
+        assert!(seen >= 10);
+    }
+}
