@@ -22,23 +22,42 @@ rust-version = "1.95"
 license = "AGPL-3.0-only"
 publish = false
 
+# Public GitHub runner: 16 GiB RAM, 14 GiB disk. One rustc, no debuginfo.
+# debuginfo of arrow and datafusion does not fit the runner disk.
+[profile.dev]
+debug = 0
+codegen-units = 1
+incremental = false
+
+[profile.dev.package."*"]
+debug = 0
+codegen-units = 1
+
 [workspace.dependencies]
-blake3 = "=1.5.5"
+blake3 = "=1.8.5"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite"] }
 tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread", "net", "io-util"] }
 axum = "0.8"
 
-# Wave 0 locks only. Not referenced by any member [dependencies], so cargo does not fetch them.
-# Not linked until the MCP server exists.
+# Wave 0 locks. Every line below is referenced from a member crate.
+# blake3 moved from 1.5.5 to 1.8.5 because lancedb 0.42 / lance 15 requires ^1.8.5.
+# Cargo unifies 1.x and will not build both. Content hashes stay BLAKE3.
+# Referenced by evosim-mcp-gateway. That crate does not open a socket.
 rmcp = "=3.9.0"
-# Not linked; in-memory cosine index remains the backend.
-# LanceDB 0.42 pulls arrow 59. No bare arrow dependency (arrow = "=59" is not pinned).
+# Referenced by evosim-vector-index. MemoryIndex remains the search backend.
+# The 4 GiB sandbox cannot compile lance-bitpacking. Public GitHub runners can.
 lancedb = "=0.42.0"
+# Referenced by evosim-actions.
 ts-rs = "=12.0.1"
 schemars = "=1.2.2"
+# Referenced by evosim-fs-guard.
 globset = "=0.4.15"
 same-file = "1"
+# Referenced by evosim-content-id. BLAKE3 remains the content hash.
 sha2 = "=0.10"
+# Referenced by evosim-ontology.
 jsonschema = "=0.58.6"
+# Referenced by evosim-mcp-gateway.
 tokio-util = "0.7"

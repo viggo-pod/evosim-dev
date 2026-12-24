@@ -1,0 +1,16 @@
+{
+  "name": "web",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@tagspaces/tagspaces-common": "4.8.9",
+    "@tagspaces/tagspaces-search": "4.9.3",
+    "@xyflow/react": "^13.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2"
+  }
+}

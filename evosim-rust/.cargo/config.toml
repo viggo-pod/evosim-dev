@@ -1,0 +1,4 @@
+[build]
+# One rustc. lance-bitpacking alone exceeds 4 GiB, so the sandbox must not
+# compile it. The public GitHub runner has 16 GiB and uses this same limit.
+jobs = 1

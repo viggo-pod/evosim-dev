@@ -1,0 +1,1 @@
+type StrategyContract = { layout: string, search: string, agent: string, step: string, };

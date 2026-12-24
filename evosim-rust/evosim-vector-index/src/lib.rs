@@ -1,4 +1,11 @@
-//! In-memory vector index. LanceDB is not linked; this is the behavior a backend must match.
+//! In-memory vector index. LanceDB is linked so Cargo keeps the crate.
+//! Search still goes through MemoryIndex. GitHub Actions compiles Lance.
+
+/// Names a public LanceDB error type so the crate cannot be dropped.
+/// This does not open a database.
+pub fn lancedb_linked() -> &'static str {
+    std::any::type_name::<lancedb::Error>()
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IndexError {
@@ -203,6 +210,11 @@ impl EmbeddingCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lancedb_crate_is_linked() {
+        assert!(lancedb_linked().contains("lancedb"));
+    }
 
     #[test]
     fn upsert_replaces_and_bumps_generation() {

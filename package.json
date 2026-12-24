@@ -1,0 +1,8 @@
+{
+  "name": "evosim-dev",
+  "private": true,
+  "description": "EvoSim monorepo root. Private package used to pin the official OpenSpec CLI.",
+  "devDependencies": {
+    "@fission-ai/openspec": "^2.4.2"
+  }
+}

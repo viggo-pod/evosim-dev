@@ -256,6 +256,17 @@ fn is_strict_descendant(path: &str, root: &str) -> bool {
     }
 }
 
+/// `globset` match against a relative path. Does not lock or rewrite a subtree.
+pub fn matches_glob(pattern: &str, path: &str) -> Result<bool, String> {
+    let glob = globset::Glob::new(pattern).map_err(|err| err.to_string())?;
+    Ok(glob.compile_matcher().is_match(path))
+}
+
+/// `same_file` identity check. Does not change subtree lock state.
+pub fn same_path(left: &std::path::Path, right: &std::path::Path) -> std::io::Result<bool> {
+    same_file::is_same_file(left, right)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,5 +387,20 @@ mod tests {
         assert_eq!(locks.lock_root("design/../pay"), Err("子树无效"));
         assert_eq!(locks.lock_root("///"), Err("子树无效"));
         assert!(locks.held().is_empty());
+    }
+
+    #[test]
+    fn glob_and_same_file_leave_subtree_locks_alone() {
+        assert_eq!(matches_glob("design/*.md", "design/pay.md").unwrap(), true);
+        assert_eq!(matches_glob("design/*.md", "design/pay.rs").unwrap(), false);
+        assert!(matches_glob("[", "design/pay.md").is_err());
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert!(same_path(&manifest, &manifest).unwrap());
+        let mut locks = SubtreeLocks::new();
+        locks.lock_root("design").unwrap();
+        assert_eq!(locks.held(), ["design".to_string()].as_slice());
+        assert!(matches_glob("design/*.md", "design/pay.md").unwrap());
+        locks.lock_root("notes").unwrap();
+        assert_eq!(locks.lock_root("design/pay"), Err("子树已锁"));
     }
 }

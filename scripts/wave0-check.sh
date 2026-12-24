@@ -59,6 +59,42 @@ for p in "${paths[@]}"; do
   fi
 done
 
+check_literals() {
+  local file="$1"
+  shift
+  if [[ ! -f "$file" ]]; then
+    missing+=("$file")
+    return 0
+  fi
+  local lit
+  for lit in "$@"; do
+    if ! grep -qF -- "$lit" "$file"; then
+      missing+=("${file}: ${lit}")
+    fi
+  done
+}
+
+check_literals "evosim-rust/evosim-mcp-gateway/Cargo.toml" rmcp
+check_literals "evosim-rust/evosim-vector-index/Cargo.toml" lancedb
+check_literals "evosim-rust/evosim-actions/Cargo.toml" ts-rs schemars
+check_literals "packages/web/package.json" \
+  "@tagspaces/tagspaces-common" \
+  "@tagspaces/tagspaces-search"
+
+web_lock="packages/web/package-lock.json"
+if [[ ! -f "$web_lock" ]]; then
+  missing+=("$web_lock")
+else
+  pro_scope="$(printf '%s%s%s' '@' 'tagspaces' 'pro/')"
+  if grep -qF -- "$pro_scope" "$web_lock"; then
+    missing+=("${web_lock}: contains forbidden scope")
+  fi
+fi
+
+if [[ ! -f scripts/run-openspec.sh ]]; then
+  missing+=("scripts/run-openspec.sh")
+fi
+
 if ((${#missing[@]} > 0)); then
   for item in "${missing[@]}"; do
     printf 'missing: %s\n' "$item"

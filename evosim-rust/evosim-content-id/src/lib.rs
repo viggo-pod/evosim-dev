@@ -178,6 +178,19 @@ fn hash_entire_stream(reader: &mut dyn RangeReader, size: u64) -> Result<String,
     Ok(hasher.finalize().to_hex().to_string())
 }
 
+/// SHA-256 lowercase hex. Content identity stays on BLAKE3.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes);
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
 pub fn kind_from_path(path: &str) -> ContentKind {
     let lower = path.to_ascii_lowercase();
     if lower.contains(".ts/") && lower.ends_with(".json") {
@@ -350,5 +363,17 @@ mod tests {
         );
         assert_eq!(id.integrity_hash, blake3::hash(&bytes).to_hex().to_string());
         assert_ne!(id.sampled_hash, id.integrity_hash);
+    }
+
+    #[test]
+    fn sha256_hex_does_not_replace_blake3() {
+        assert_eq!(
+            sha256_hex(b"pay"),
+            "9350872d712a127c494d7dc35e46b0bc9e62e288239708e581dfc3a1400154a4"
+        );
+        assert_eq!(sha256_hex(b"").len(), 64);
+        let id = identity_from_bytes("gdd/pay.md", b"pay").unwrap();
+        assert_eq!(id.integrity_hash, blake3::hash(b"pay").to_hex().to_string());
+        assert_ne!(id.integrity_hash, sha256_hex(b"pay"));
     }
 }

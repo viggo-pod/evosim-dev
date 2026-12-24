@@ -9,6 +9,40 @@ on:
 jobs:
   wave0:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
-      - run: bash scripts/wave0-check.sh
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: evosim-rust
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+
+      - name: TagSpaces Pro exclusion scan
+        run: bash scripts/check-tagspacespro.sh
+
+      - name: Negative gate
+        run: bash scripts/negative-gate.sh
+
+      - name: OpenSpec validate
+        run: bash scripts/run-openspec.sh
+
+      - name: cargo-deny
+        run: cargo deny --manifest-path evosim-rust/Cargo.toml --all-features --config deny.toml check
+
+      - name: Wave 0 checks
+        run: bash scripts/wave0-check.sh
+
+      - name: Compile and test
+        working-directory: evosim-rust
+        env:
+          CARGO_BUILD_JOBS: "1"
+        run: cargo test --workspace --locked -- --test-threads=8

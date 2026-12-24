@@ -128,6 +128,14 @@ pub fn eval_computed(expr: &str, values: &[i64]) -> Result<i64, String> {
     Ok(values.iter().sum())
 }
 
+/// Validates `instance` against a JSON Schema document. Invalid input is an error.
+pub fn validate_min_json_schema(
+    schema: &serde_json::Value,
+    instance: &serde_json::Value,
+) -> Result<(), String> {
+    jsonschema::validate(schema, instance).map_err(|err| err.to_string())
+}
+
 pub fn has_cycle(edges: &[(String, String)]) -> bool {
     fn visit(node: &str, edges: &[(String, String)], stack: &mut Vec<String>) -> bool {
         if stack.iter().any(|item| item == node) {
@@ -294,5 +302,18 @@ mod tests {
         assert_eq!(eval_computed("sum", &[2, 3]).unwrap(), 5);
         assert_eq!(eval_computed("avg", &[]).unwrap_err(), "表达式不支持");
         assert_eq!(from_rdf("nope").unwrap_err(), "无法解析");
+    }
+
+    #[test]
+    fn min_json_schema_rejects_invalid_input() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "required": ["id"],
+            "properties": { "id": { "type": "string" } }
+        });
+        assert!(validate_min_json_schema(&schema, &serde_json::json!({"id": "pay"})).is_ok());
+        let err = validate_min_json_schema(&schema, &serde_json::json!({})).unwrap_err();
+        assert!(!err.is_empty());
+        assert!(validate_min_json_schema(&schema, &serde_json::json!("pay")).is_err());
     }
 }

@@ -1,6 +1,7 @@
 //! MCP bind policy and call limits. This crate does not open a socket.
 
 use std::collections::HashMap;
+use tokio_util::sync::CancellationToken;
 
 pub const HEADER_PREFIX: &str = "x-evosim-";
 const SESSIONS_PER_GRANT: u32 = 4;
@@ -228,6 +229,31 @@ impl Default for Gateway {
     }
 }
 
+/// Identity record for a future MCP server. Building it does not bind or serve.
+#[derive(Debug, Clone, Copy)]
+pub struct OfflineServer;
+
+impl OfflineServer {
+    /// `ServerInfo` is the 3.9 name for the initialize payload. Deprecated alias of `ServerConfig`.
+    #[allow(deprecated)]
+    pub fn info() -> rmcp::model::ServerInfo {
+        rmcp::model::ServerInfo::new(rmcp::model::ServerCapabilities::builder().build())
+            .with_server_info(rmcp::model::Implementation::new(
+                "evosim-mcp-gateway",
+                env!("CARGO_PKG_VERSION"),
+            ))
+            .with_instructions("This crate does not open a socket.")
+    }
+}
+
+/// Cancels `token` when `elapsed_ms` is past `timeout_ms`. No socket is opened.
+pub fn cancel_on_timeout(token: &CancellationToken, elapsed_ms: u64, timeout_ms: u64) -> bool {
+    if elapsed_ms > timeout_ms {
+        token.cancel();
+    }
+    token.is_cancelled()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,5 +319,30 @@ mod tests {
         assert_eq!(gate.begin("other", 1, 0, 0, true), Err(GateError::Grep));
         gate.end("agent", true);
         gate.begin("other", 1, 0, 0, true).unwrap();
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn offline_server_info_names_this_crate_and_does_not_listen() {
+        let info = OfflineServer::info();
+        assert_eq!(info.server_info.name, "evosim-mcp-gateway");
+        assert_eq!(info.server_info.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(
+            info.instructions.as_deref(),
+            Some("This crate does not open a socket.")
+        );
+        assert!(info.capabilities.tools.is_none());
+    }
+
+    #[test]
+    fn cancellation_token_trips_only_after_the_timeout() {
+        let token = CancellationToken::new();
+        assert!(!cancel_on_timeout(&token, TIMEOUT_MS, TIMEOUT_MS));
+        assert!(!token.is_cancelled());
+        assert!(cancel_on_timeout(&token, TIMEOUT_MS + 1, TIMEOUT_MS));
+        assert!(token.is_cancelled());
+        assert!(token.child_token().is_cancelled());
+        let fresh = CancellationToken::new();
+        assert!(!cancel_on_timeout(&fresh, 0, TIMEOUT_MS));
     }
 }

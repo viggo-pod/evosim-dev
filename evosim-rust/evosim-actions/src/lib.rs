@@ -3,7 +3,7 @@
 mod strategy;
 pub use strategy::{
     AgentStrategy, ConfirmEach, FreeLayout, LayoutStrategy, LexicalOrder, LlmStep, SearchStrategy,
-    WorkflowStepStrategy,
+    StrategyContract, WorkflowStepStrategy,
 };
 
 use std::collections::{HashMap, HashSet, VecDeque};

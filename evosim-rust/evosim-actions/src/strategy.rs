@@ -1,4 +1,4 @@
-//! ts-rs export is not generated yet; these signatures are the 2.x contract.
+//! 2.x strategy signatures. Traits are not TypeScript types; [`StrategyContract`] is the exported record.
 
 pub trait LayoutStrategy {
     fn id(&self) -> &str;
@@ -74,6 +74,33 @@ impl WorkflowStepStrategy for LlmStep {
     }
 }
 
+/// String ids of the four default strategies. Traits cannot derive `TS`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS, schemars::JsonSchema)]
+pub struct StrategyContract {
+    pub layout: String,
+    pub search: String,
+    pub agent: String,
+    pub step: String,
+}
+
+impl Default for StrategyContract {
+    fn default() -> Self {
+        Self {
+            layout: "free".to_string(),
+            search: "lexical".to_string(),
+            agent: "confirm-each".to_string(),
+            step: "llm".to_string(),
+        }
+    }
+}
+
+impl StrategyContract {
+    /// TypeScript declaration from `ts-rs`. Does not touch `packages/web`.
+    pub fn export_ts() -> String {
+        <Self as ts_rs::TS>::decl(&ts_rs::Config::new())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,5 +126,20 @@ mod tests {
             vec!["a".to_string(), "b".to_string(), "c".to_string()]
         );
         assert_eq!(ids, vec!["c".to_string(), "a".to_string(), "b".to_string()]);
+    }
+
+    #[test]
+    fn strategy_contract_defaults_and_exports_ts() {
+        let contract = StrategyContract::default();
+        assert_eq!(contract.layout, "free");
+        assert_eq!(contract.search, "lexical");
+        assert_eq!(contract.agent, "confirm-each");
+        assert_eq!(contract.step, "llm");
+        let decl = <StrategyContract as ts_rs::TS>::decl(&ts_rs::Config::new());
+        assert!(decl.contains("StrategyContract"), "{decl}");
+        assert_eq!(StrategyContract::export_ts(), decl);
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("generated/StrategyContract.ts");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, decl).unwrap();
     }
 }
