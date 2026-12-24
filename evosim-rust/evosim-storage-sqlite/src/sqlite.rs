@@ -21,10 +21,26 @@ impl Store {
             .map_err(db)?
             .create_if_missing(true);
         let mut conn = SqliteConnection::connect_with(&options).await.map_err(db)?;
-        for statement in SCHEMA {
-            sqlx::query(statement).execute(&mut conn).await.map_err(db)?;
-        }
+        migrate(&mut conn).await?;
         Ok(Self { conn, blockers: Vec::new() })
+    }
+
+    pub async fn open_existing(path: &Path) -> Result<Self, SnapshotError> {
+        if !path.exists() {
+            return Err(SnapshotError::Database("数据库文件不存在".to_string()));
+        }
+        let text = path.to_str().ok_or_else(|| SnapshotError::Database("路径不是 UTF-8".to_string()))?;
+        let options = SqliteConnectOptions::from_str(&format!("sqlite:{text}")).map_err(db)?;
+        let mut conn = SqliteConnection::connect_with(&options).await.map_err(db)?;
+        migrate(&mut conn).await?;
+        Ok(Self { conn, blockers: Vec::new() })
+    }
+
+    pub async fn schema_version(&mut self) -> Result<i64, SnapshotError> {
+        sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM schema_migrations")
+            .fetch_one(&mut self.conn)
+            .await
+            .map_err(db)
     }
 
     pub fn set_blockers(&mut self, active: &[&str]) {
@@ -67,7 +83,9 @@ impl Store {
     }
 }
 
-const SCHEMA: [&str; 3] = [
+const LATEST: i64 = 2;
+
+const MIGRATION_1: [&str; 3] = [
     "CREATE TABLE objects (
         rowid INTEGER PRIMARY KEY,
         object_id TEXT NOT NULL UNIQUE,
@@ -87,6 +105,40 @@ const SCHEMA: [&str; 3] = [
         tokenize='trigram'
     )",
 ];
+
+async fn migrate(conn: &mut SqliteConnection) -> Result<(), SnapshotError> {
+    sqlx::query("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY)")
+        .execute(&mut *conn)
+        .await
+        .map_err(db)?;
+    let current: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM schema_migrations")
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(db)?;
+    if current > LATEST {
+        return Err(SnapshotError::Database("数据库版本过新".to_string()));
+    }
+    if current < 1 {
+        for statement in MIGRATION_1 {
+            sqlx::query(statement).execute(&mut *conn).await.map_err(db)?;
+        }
+        sqlx::query("INSERT INTO schema_migrations (version) VALUES (1)")
+            .execute(&mut *conn)
+            .await
+            .map_err(db)?;
+    }
+    if current < 2 {
+        sqlx::query("ALTER TABLE objects ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
+            .execute(&mut *conn)
+            .await
+            .map_err(db)?;
+        sqlx::query("INSERT INTO schema_migrations (version) VALUES (2)")
+            .execute(&mut *conn)
+            .await
+            .map_err(db)?;
+    }
+    Ok(())
+}
 
 async fn rebuild_fts(conn: &mut SqliteConnection) -> Result<(), SnapshotError> {
     sqlx::query("INSERT INTO fts_title(fts_title) VALUES('rebuild')")
@@ -179,5 +231,28 @@ mod tests {
         assert_eq!(error, SnapshotError::Active("agent_run".into()));
         assert!(!path.exists());
         let _ = std::fs::remove_file(&source);
+    }
+
+    #[tokio::test]
+    async fn migrations_apply_once_and_reject_a_newer_database() {
+        let path = dest("mig");
+        let mut store = Store::open_file(&path).await.unwrap();
+        assert_eq!(store.schema_version().await.unwrap(), 2);
+        drop(store);
+        let mut again = Store::open_existing(&path).await.unwrap();
+        assert_eq!(again.schema_version().await.unwrap(), 2);
+        drop(again);
+        let options = SqliteConnectOptions::from_str(&format!("sqlite:{}", path.display())).unwrap();
+        let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
+        sqlx::query("INSERT INTO schema_migrations (version) VALUES (99)")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        drop(conn);
+        match Store::open_existing(&path).await {
+            Err(error) => assert_eq!(error, SnapshotError::Database("数据库版本过新".into())),
+            Ok(_) => panic!("newer database was opened"),
+        }
+        let _ = std::fs::remove_file(&path);
     }
 }

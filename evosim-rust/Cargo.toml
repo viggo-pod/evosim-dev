@@ -11,6 +11,7 @@ members = [
     "evosim-mcp-gateway",
     "evosim-actions",
     "evosim-judge",
+    "evosim-server",
 ]
 
 [workspace.package]
@@ -23,4 +24,5 @@ publish = false
 blake3 = "=1.5.5"
 serde_json = "1"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite"] }
-tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread", "net", "io-util"] }
+axum = "0.8"
