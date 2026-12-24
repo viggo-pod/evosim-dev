@@ -37,6 +37,8 @@ pub fn store_router(store: Store) -> Router {
         .route("/db/run", post(db_run))
         .route("/db/run/interrupt", post(db_interrupt))
         .route("/db/run/resume", post(db_resume))
+        .route("/db/subject", post(db_subject))
+        .route("/db/judge", post(db_judge))
         .with_state(state)
 }
 
@@ -157,6 +159,35 @@ async fn db_resume(State(state): State<AppState>, Json(body): Json<Value>) -> im
     let mut store = state.store.lock().await;
     match store.resume_run(key).await {
         Ok(ran) => (StatusCode::OK, Json(json!({"ok": true, "ran": ran}))).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
+    }
+}
+
+async fn db_subject(State(state): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    let summary = body.get("summary").and_then(Value::as_str).unwrap_or("");
+    let source = body.get("source").and_then(Value::as_str);
+    let targets = body
+        .get("targets")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let mut store = state.store.lock().await;
+    match store.set_subject(id, summary, source, &targets).await {
+        Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
+    }
+}
+
+async fn db_judge(State(state): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    let mut store = state.store.lock().await;
+    match store.judge_saved(id).await {
+        Ok(judgment) => (
+            StatusCode::OK,
+            Json(json!({"ok": true, "verdict": judgment.verdict, "aggregate": judgment.aggregate})),
+        )
+            .into_response(),
         Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
     }
 }
@@ -321,6 +352,17 @@ mod tests {
         )
         .await;
         assert!(committed.contains("200"), "{committed}");
+        let subject = exchange(
+            addr,
+            &post_json(
+                "/db/subject",
+                r#"{"id":"pay","summary":"支付网关负责把订单结算到商户账户，并保留对账记录。","source":"gdd/pay.md","targets":["order"]}"#,
+            ),
+        )
+        .await;
+        assert!(subject.contains("200"), "{subject}");
+        let judged = exchange(addr, &post_json("/db/judge", r#"{"id":"pay"}"#)).await;
+        assert!(judged.contains("\"verdict\":\"warning\""), "{judged}");
         let _ = std::fs::remove_file(&path);
     }
 

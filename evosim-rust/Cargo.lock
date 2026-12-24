@@ -314,6 +314,7 @@ dependencies = [
  "evosim-auth",
  "evosim-content-id",
  "evosim-fs-guard",
+ "evosim-judge",
  "sqlx",
  "tokio",
 ]

@@ -4,6 +4,7 @@ use std::str::FromStr;
 use evosim_auth::{authorize_write, OpAuth, Role, WriteDeny};
 use evosim_content_id::identity_from_bytes;
 use evosim_fs_guard::protection_reason;
+use evosim_judge::{judge_t1, Subject, Verdict};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, Row, SqliteConnection};
 
@@ -13,6 +14,13 @@ use crate::{assert_quiescent, SnapshotError};
 pub struct StoredHit {
     pub id: String,
     pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredJudgment {
+    pub verdict: String,
+    pub aggregate: f64,
+    pub note: String,
 }
 
 pub struct Store {
@@ -293,6 +301,95 @@ impl Store {
         Ok(steps)
     }
 
+    pub async fn set_subject(
+        &mut self,
+        object_id: &str,
+        summary: &str,
+        source: Option<&str>,
+        targets: &[&str],
+    ) -> Result<(), SnapshotError> {
+        let updated = sqlx::query("UPDATE objects SET summary = ?, source = ? WHERE object_id = ?")
+            .bind(summary)
+            .bind(source)
+            .bind(object_id)
+            .execute(&mut self.conn)
+            .await
+            .map_err(db)?;
+        if updated.rows_affected() != 1 {
+            return Err(SnapshotError::Database("对象不存在".to_string()));
+        }
+        sqlx::query("DELETE FROM relations WHERE from_id = ?")
+            .bind(object_id)
+            .execute(&mut self.conn)
+            .await
+            .map_err(db)?;
+        for target in targets {
+            sqlx::query("INSERT INTO relations (from_id, to_id) VALUES (?, ?)")
+                .bind(object_id)
+                .bind(*target)
+                .execute(&mut self.conn)
+                .await
+                .map_err(db)?;
+        }
+        Ok(())
+    }
+
+    pub async fn judge_saved(&mut self, object_id: &str) -> Result<StoredJudgment, SnapshotError> {
+        let subjects = self.subjects().await?;
+        if !subjects.iter().any(|item| item.id == object_id) {
+            return Err(SnapshotError::Database("对象不存在".to_string()));
+        }
+        let subject = subjects.iter().find(|item| item.id == object_id).expect("刚确认过对象存在");
+        let judgment = judge_t1(subject, &subjects);
+        let verdict = match judgment.verdict {
+            Verdict::Passed => "passed",
+            Verdict::PassedWithWarnings => "warning",
+            Verdict::Failed => "failed",
+        };
+        sqlx::query("INSERT INTO judgments (object_id, kind, aggregate, verdict, note) VALUES (?, 'T1', ?, ?, ?)")
+            .bind(object_id)
+            .bind(judgment.aggregate)
+            .bind(verdict)
+            .bind(&judgment.note)
+            .execute(&mut self.conn)
+            .await
+            .map_err(db)?;
+        Ok(StoredJudgment {
+            verdict: verdict.to_string(),
+            aggregate: judgment.aggregate,
+            note: judgment.note,
+        })
+    }
+
+    async fn subjects(&mut self) -> Result<Vec<Subject>, SnapshotError> {
+        let rows = sqlx::query("SELECT object_id, title, summary, source FROM objects ORDER BY object_id")
+            .fetch_all(&mut self.conn)
+            .await
+            .map_err(db)?;
+        let links = sqlx::query("SELECT from_id, to_id FROM relations")
+            .fetch_all(&mut self.conn)
+            .await
+            .map_err(db)?;
+        let mut targets: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+        for link in links {
+            let from_id: String = link.try_get(0).map_err(db)?;
+            let to_id: String = link.try_get(1).map_err(db)?;
+            targets.entry(from_id).or_default().push(to_id);
+        }
+        let mut subjects = Vec::with_capacity(rows.len());
+        for row in rows {
+            let id: String = row.try_get(0).map_err(db)?;
+            subjects.push(Subject {
+                title: row.try_get(1).map_err(db)?,
+                summary: row.try_get(2).map_err(db)?,
+                source: row.try_get(3).map_err(db)?,
+                targets: targets.remove(&id).unwrap_or_default(),
+                id,
+            });
+        }
+        Ok(subjects)
+    }
+
     pub async fn bind_file(&mut self, object_id: &str, path: &str, bytes: &[u8]) -> Result<(), SnapshotError> {
         if let Some(reason) = protection_reason(path) {
             return Err(SnapshotError::Database(reason));
@@ -484,13 +581,28 @@ const MIGRATION_6: [&str; 1] = [
     )",
 ];
 
-const MIGRATIONS: [&'static [&'static str]; 6] = [
+const MIGRATION_7: [&str; 4] = [
+    "ALTER TABLE objects ADD COLUMN summary TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE objects ADD COLUMN source TEXT",
+    "CREATE TABLE relations (from_id TEXT NOT NULL, to_id TEXT NOT NULL, PRIMARY KEY (from_id, to_id))",
+    "CREATE TABLE judgments (
+        id INTEGER PRIMARY KEY,
+        object_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        aggregate REAL NOT NULL,
+        verdict TEXT NOT NULL,
+        note TEXT NOT NULL
+    )",
+];
+
+const MIGRATIONS: [&'static [&'static str]; 7] = [
     &MIGRATION_1,
     &MIGRATION_2,
     &MIGRATION_3,
     &MIGRATION_4,
     &MIGRATION_5,
     &MIGRATION_6,
+    &MIGRATION_7,
 ];
 
 async fn migrate(conn: &mut SqliteConnection) -> Result<(), SnapshotError> {
@@ -667,10 +779,10 @@ mod tests {
     async fn migrations_apply_once_and_reject_a_newer_database() {
         let path = dest("mig");
         let mut store = Store::open_file(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 6);
+        assert_eq!(store.schema_version().await.unwrap(), 7);
         drop(store);
         let mut again = Store::open_existing(&path).await.unwrap();
-        assert_eq!(again.schema_version().await.unwrap(), 6);
+        assert_eq!(again.schema_version().await.unwrap(), 7);
         drop(again);
         let options = SqliteConnectOptions::from_str(&format!("sqlite:{}", path.display())).unwrap();
         let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
@@ -711,7 +823,7 @@ mod tests {
         drop(conn);
 
         let mut store = Store::open_existing(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 6);
+        assert_eq!(store.schema_version().await.unwrap(), 7);
         let row: (String, i64, String) = sqlx::query_as("SELECT title, revision, kind FROM objects WHERE object_id = 'pay'")
             .fetch_one(&mut store.conn)
             .await
@@ -848,6 +960,23 @@ mod tests {
             store.resume_run("missing").await.unwrap_err(),
             SnapshotError::Database("没有这个运行".into())
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn a_saved_subject_keeps_its_t1_verdict() {
+        let path = dest("judge");
+        let mut store = Store::open_file(&path).await.unwrap();
+        store.replace_docs(&[("pay", "支付", "支付"), ("order", "订单", "订单")]).await.unwrap();
+        store
+            .set_subject("pay", "支付网关负责把订单结算到商户账户，并保留对账记录。", Some("gdd/pay.md"), &["order"])
+            .await
+            .unwrap();
+        let judgment = store.judge_saved("pay").await.unwrap();
+        assert_eq!(judgment.verdict, "warning");
+        assert!((judgment.aggregate - 77.333).abs() < 0.001);
+        let bare = store.judge_saved("order").await.unwrap();
+        assert_eq!(bare.verdict, "failed");
         let _ = std::fs::remove_file(&path);
     }
 }

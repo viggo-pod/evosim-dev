@@ -10,6 +10,7 @@ publish.workspace = true
 evosim-auth = { path = "../evosim-auth" }
 evosim-content-id = { path = "../evosim-content-id" }
 evosim-fs-guard = { path = "../evosim-fs-guard" }
+evosim-judge = { path = "../evosim-judge" }
 sqlx = { workspace = true }
 
 [dev-dependencies]
