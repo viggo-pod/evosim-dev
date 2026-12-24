@@ -1,5 +1,11 @@
 //! Durable workflow runs and a read-only action catalog.
 
+mod strategy;
+pub use strategy::{
+    AgentStrategy, ConfirmEach, FreeLayout, LayoutStrategy, LexicalOrder, LlmStep, SearchStrategy,
+    WorkflowStepStrategy,
+};
+
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

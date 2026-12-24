@@ -1,0 +1,49 @@
+# cargo-deny configuration for evosim-rust/.
+# Configuration only. Does not enable LanceDB or an MCP server.
+#
+# Unknown license = warn, not deny, so the locked sqlx 0.9 tree does not fail
+# merely because this file exists. cargo-deny 0.16+ rejects the removed
+# `unlicensed` and `default` keys (that is a config error), so they are not
+# set. Licenses outside `allow` are not globally permitted; the one known
+# transitive exception is recorded below.
+
+[advisories]
+yanked = "warn"
+ignore = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+# Ban every package whose name contains "tagspacespro" (ADR-0001).
+# Package specs are exact crate names; `tagspacespro` is the banned name.
+deny = [
+    { name = "tagspacespro", reason = "Proprietary TagSpaces Pro. Any crate whose name contains tagspacespro is forbidden." },
+]
+
+[licenses]
+confidence-threshold = 0.8
+# Unused allow-list entries (not yet in the graph) warn, they do not deny.
+unused-allowed-license = "warn"
+allow = [
+    "AGPL-3.0-only",
+    "MIT",
+    "Apache-2.0",
+    "Unicode-3.0",
+    "BSD-3-Clause",
+    "ISC",
+    "MPL-2.0",
+    "CDLA-Permissive-2.0",
+    "OpenSSL",
+    "Zlib",
+]
+
+# arrayref 0.3.9 (via blake3) is BSD-2-Clause only. Kept off the global allow
+# list; without this exception the existing tree fails the license check.
+[[licenses.exceptions]]
+name = "arrayref"
+allow = ["BSD-2-Clause"]
+
+[sources]
+unknown-registry = "warn"
+unknown-git = "warn"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

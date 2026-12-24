@@ -1,0 +1,27 @@
+TagSpaces Core — AGPL-3.0 pointer
+=================================
+
+This file is a short provenance notice. It is not a second copy of the
+GNU Affero General Public License.
+
+TagSpaces Core is AGPL-3.0.
+Copyright TagSpaces GmbH / TagSpaces Authors.
+
+Upstream: https://github.com/tagspaces/tagspaces
+Branch and commit: develop c5c3aac
+
+EvoSim may reuse only the open-source TagSpaces Core from that revision.
+The Core is the AGPL-3.0 application source. It is not the proprietary
+add-on tree.
+
+tagspacespro/ is not included.
+EvoSim does not vendor, import, depend on, or redistribute that tree.
+No file from that tree is part of this project.
+
+The binding AGPL-3.0-only terms for TagSpaces Core, as combined into
+EvoSim, are the official GNU text at the repository root.
+
+See root LICENSE for AGPL-3.0 terms.
+
+Do not replace the root LICENSE with this pointer. Anyone who receives
+EvoSim, including over a network, receives the full AGPL-3.0 terms there.

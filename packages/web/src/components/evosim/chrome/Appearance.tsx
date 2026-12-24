@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { SourceNotice } from "@/components/evosim/chrome/SourceNotice";
 import { resolveDark } from "@/lib/evosim/i18n";
 import { useEvosim } from "@/lib/evosim/store";
 
@@ -19,5 +20,9 @@ export function Appearance() {
     return () => media.removeEventListener("change", apply);
   }, [locale, themeMode]);
 
-  return null;
+  return (
+    <section aria-label="appearance" className="order-last shrink-0">
+      <SourceNotice />
+    </section>
+  );
 }

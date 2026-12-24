@@ -1,0 +1,14 @@
+name: Wave 0
+
+on:
+  pull_request:
+  push:
+    branches:
+      - workbench-grok
+
+jobs:
+  wave0:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/wave0-check.sh

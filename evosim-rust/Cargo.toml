@@ -26,3 +26,17 @@ serde_json = "1"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite"] }
 tokio = { version = "1", default-features = false, features = ["macros", "rt-multi-thread", "net", "io-util"] }
 axum = "0.8"
+
+# Wave 0 locks only. Not referenced by any member [dependencies], so cargo does not fetch them.
+# Not linked until the MCP server exists.
+rmcp = "=3.9.0"
+# Not linked; in-memory cosine index remains the backend.
+# LanceDB 0.42 pulls arrow 59. No bare arrow dependency (arrow = "=59" is not pinned).
+lancedb = "=0.42.0"
+ts-rs = "=12.0.1"
+schemars = "=1.2.2"
+globset = "=0.4.15"
+same-file = "1"
+sha2 = "=0.10"
+jsonschema = "=0.58.6"
+tokio-util = "0.7"
