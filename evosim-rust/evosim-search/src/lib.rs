@@ -445,6 +445,120 @@ fn levenshtein(left: &str, right: &str) -> usize {
     prev[b.len()]
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagMode {
+    All,
+    Any,
+}
+
+pub fn tag_scope(tags: &[&str], required: &[&str], mode: TagMode) -> bool {
+    if required.is_empty() {
+        return true;
+    }
+    match mode {
+        TagMode::All => required.iter().all(|need| tags.iter().any(|tag| *tag == *need)),
+        TagMode::Any => required.iter().any(|need| tags.iter().any(|tag| *tag == *need)),
+    }
+}
+
+pub fn grep_lines(text: &str, needle: &str) -> Vec<usize> {
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    text.lines()
+        .enumerate()
+        .filter_map(|(index, line)| line.contains(needle).then_some(index + 1))
+        .collect()
+}
+
+pub fn relation_path(edges: &[(&str, &str)], from: &str, to: &str) -> Option<Vec<String>> {
+    if from == to {
+        return Some(vec![from.to_string()]);
+    }
+    let mut queue = std::collections::VecDeque::from([from.to_string()]);
+    let mut seen = std::collections::HashSet::from([from.to_string()]);
+    let mut previous = std::collections::HashMap::<String, String>::new();
+    while let Some(node) = queue.pop_front() {
+        for (left, right) in edges {
+            if *left != node || seen.contains(*right) {
+                continue;
+            }
+            previous.insert((*right).to_string(), node.clone());
+            if *right == to {
+                let mut path = vec![to.to_string()];
+                let mut cursor = to.to_string();
+                while let Some(parent) = previous.get(&cursor) {
+                    path.push(parent.clone());
+                    cursor = parent.clone();
+                }
+                path.reverse();
+                return Some(path);
+            }
+            seen.insert((*right).to_string());
+            queue.push_back((*right).to_string());
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileChange {
+    pub id: String,
+    pub deleted: bool,
+    pub title: String,
+    pub text: String,
+    pub path: String,
+}
+
+pub fn apply_file_change(docs: &mut Vec<Doc>, change: FileChange) {
+    if change.deleted {
+        docs.retain(|doc| doc.id != change.id);
+        return;
+    }
+    if let Some(doc) = docs.iter_mut().find(|doc| doc.id == change.id) {
+        doc.title = change.title;
+        doc.text = change.text;
+        doc.path = change.path;
+        return;
+    }
+    docs.push(Doc {
+        id: change.id,
+        title: change.title,
+        text: change.text,
+        type_name: "Document".into(),
+        tags: Vec::new(),
+        status: "done".into(),
+        domain: String::new(),
+        access: Access::Internal,
+        path: change.path,
+        revision: 1,
+    });
+}
+
+pub fn embedding_status(has_key: bool) -> SearchStatus {
+    if has_key { SearchStatus::Ok } else { SearchStatus::Degraded }
+}
+
+pub fn domain_clusters(docs: &[Doc]) -> Vec<(String, usize)> {
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    for doc in docs {
+        if doc.domain.is_empty() {
+            continue;
+        }
+        *counts.entry(doc.domain.clone()).or_insert(0) += 1;
+    }
+    counts.into_iter().collect()
+}
+
+pub fn chunk_route(chunk_type: &str) -> &'static str {
+    match chunk_type {
+        "passage" => "lexical",
+        "vector" => "vector",
+        "edge" => "graph",
+        _ => "lexical",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -545,5 +659,111 @@ mod tests {
         cache.remember("pay", vec![1.0], 0);
         assert_eq!(cache.recall("pay", 10), Some(vec![1.0]));
         assert_eq!(cache.recall("pay", 10 + EMBED_TTL_MS), None);
+    }
+
+    #[test]
+    fn tag_all_requires_every_tag_and_any_requires_one() {
+        let tags = ["design", "combat"];
+        assert!(tag_scope(&tags, &[], TagMode::All));
+        assert!(tag_scope(&tags, &[], TagMode::Any));
+        assert!(tag_scope(&tags, &["design", "combat"], TagMode::All));
+        assert!(!tag_scope(&tags, &["design", "missing"], TagMode::All));
+        assert!(tag_scope(&tags, &["missing", "combat"], TagMode::Any));
+        assert!(!tag_scope(&tags, &["missing"], TagMode::Any));
+        assert!(!tag_scope(&tags, &["Design"], TagMode::All));
+        assert!(!tag_scope(&tags, &["Combat"], TagMode::Any));
+    }
+
+    #[test]
+    fn grep_returns_one_based_lines_and_rejects_empty_needle() {
+        assert_eq!(grep_lines("a\nb", "b"), vec![2]);
+        assert_eq!(grep_lines("a\nb\na", "a"), vec![1, 3]);
+        assert!(grep_lines("a\nb", "").is_empty());
+    }
+
+    #[test]
+    fn relation_path_is_shortest_and_safe_on_cycles() {
+        let edges = [("a", "b"), ("b", "c"), ("c", "b"), ("b", "a")];
+        assert_eq!(relation_path(&edges, "a", "c"), Some(vec!["a".into(), "b".into(), "c".into()]));
+        assert_eq!(relation_path(&edges, "a", "a"), Some(vec!["a".into()]));
+        assert_eq!(relation_path(&edges, "c", "missing"), None);
+        assert_eq!(relation_path(&[("a", "b"), ("b", "a")], "a", "z"), None);
+    }
+
+    #[test]
+    fn file_change_inserts_then_deletes() {
+        let mut docs = Vec::new();
+        apply_file_change(
+            &mut docs,
+            FileChange {
+                id: "doc-1".into(),
+                deleted: false,
+                title: "Title".into(),
+                text: "Body".into(),
+                path: "gdd/doc.md".into(),
+            },
+        );
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].type_name, "Document");
+        assert!(docs[0].tags.is_empty());
+        assert_eq!(docs[0].status, "done");
+        assert_eq!(docs[0].domain, "");
+        assert_eq!(docs[0].access, Access::Internal);
+        assert_eq!(docs[0].revision, 1);
+        assert_eq!(docs[0].title, "Title");
+        assert_eq!(docs[0].path, "gdd/doc.md");
+
+        apply_file_change(
+            &mut docs,
+            FileChange {
+                id: "doc-1".into(),
+                deleted: false,
+                title: "Next".into(),
+                text: "More".into(),
+                path: "gdd/next.md".into(),
+            },
+        );
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].title, "Next");
+        assert_eq!(docs[0].text, "More");
+        assert_eq!(docs[0].path, "gdd/next.md");
+        assert_eq!(docs[0].revision, 1);
+
+        apply_file_change(
+            &mut docs,
+            FileChange {
+                id: "doc-1".into(),
+                deleted: true,
+                title: String::new(),
+                text: String::new(),
+                path: String::new(),
+            },
+        );
+        assert!(docs.is_empty());
+    }
+
+    #[test]
+    fn embedding_status_without_key_is_degraded() {
+        assert_eq!(embedding_status(false), SearchStatus::Degraded);
+        assert_eq!(embedding_status(true), SearchStatus::Ok);
+    }
+
+    #[test]
+    fn domain_clusters_skip_empty_and_sort() {
+        let docs = vec![
+            doc("a", "A", "game", Access::Internal, "gdd/a.md"),
+            doc("b", "B", "", Access::Internal, "gdd/b.md"),
+            doc("c", "C", "order", Access::Internal, "gdd/c.md"),
+            doc("d", "D", "game", Access::Internal, "gdd/d.md"),
+        ];
+        assert_eq!(domain_clusters(&docs), vec![("game".into(), 2), ("order".into(), 1)]);
+    }
+
+    #[test]
+    fn chunk_route_maps_known_types() {
+        assert_eq!(chunk_route("passage"), "lexical");
+        assert_eq!(chunk_route("vector"), "vector");
+        assert_eq!(chunk_route("edge"), "graph");
+        assert_eq!(chunk_route("other"), "lexical");
     }
 }

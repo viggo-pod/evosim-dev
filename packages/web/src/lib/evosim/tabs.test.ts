@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { readTabSession, reorderTabs } from "./tabs.ts";
+import { closeTabByButton, detachTab, readTabSession, reorderTabs } from "./tabs.ts";
 import type { WorkspaceTab } from "./types.ts";
 
 const tabs: WorkspaceTab[] = [
@@ -24,5 +24,31 @@ describe("workspace tabs", () => {
     assert.equal(saved?.tabs[1]?.layout, "mindmap");
     assert.equal(readTabSession("{"), null);
     assert.equal(readTabSession(JSON.stringify({ tabs: [{ id: "x" }], activeTabId: "x" })), null);
+  });
+
+  it("middle-click closes an unpinned tab and ignores other buttons", () => {
+    assert.deepEqual(
+      closeTabByButton(tabs, "b", 1).map((tab) => tab.id),
+      ["a", "c"],
+    );
+    assert.equal(closeTabByButton(tabs, "b", 0), tabs);
+    assert.equal(closeTabByButton(tabs, "c", 2), tabs);
+  });
+
+  it("keeps a pinned tab on middle-click", () => {
+    assert.equal(closeTabByButton(tabs, "a", 1), tabs);
+  });
+
+  it("detaches an unpinned tab and refuses a pinned one", () => {
+    const moved = detachTab(tabs, "c");
+    assert.equal(moved.detached?.id, "c");
+    assert.equal(moved.detached?.pinned, false);
+    assert.deepEqual(
+      moved.remaining.map((tab) => tab.id),
+      ["a", "b"],
+    );
+    const pinned = detachTab(tabs, "a");
+    assert.equal(pinned.detached, null);
+    assert.equal(pinned.remaining, tabs);
   });
 });

@@ -308,6 +308,7 @@ dependencies = [
  "axum",
  "evosim-actions",
  "evosim-auth",
+ "evosim-canvas-exchange",
  "evosim-grounding",
  "evosim-mcp-gateway",
  "evosim-ontology",

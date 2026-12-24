@@ -8,10 +8,11 @@ use axum::routing::{get, post};
 use axum::{Router, response::IntoResponse};
 use evosim_actions::{compile, Step};
 use evosim_auth::OpAuth;
+use evosim_canvas_exchange::{layout_editable, pick_engine, place};
 use evosim_grounding::associate;
 use evosim_mcp_gateway::{bind_address, GateError};
 use evosim_ontology::{to_rdf, upgrade_node_index, validate, OntologyObject, SchemaRegistry};
-use evosim_search::{rrf_order, search, Access, Doc, SearchQuery, SearchStatus};
+use evosim_search::{embedding_status, grep_lines, relation_path, rrf_order, search, Access, Doc, SearchQuery, SearchStatus};
 use evosim_storage_sqlite::{SnapshotError, Store};
 use serde_json::{json, Value};
 
@@ -21,6 +22,7 @@ pub fn router() -> Router {
         .route("/search", post(search_docs))
         .route("/bind", post(check_bind))
         .merge(wave1_router())
+        .merge(wave2_router())
 }
 
 #[derive(Clone)]
@@ -48,6 +50,7 @@ pub fn store_router(store: Store) -> Router {
         .route("/db/vector/search", post(db_vector_search))
         .with_state(state)
         .merge(wave1_router())
+        .merge(wave2_router())
 }
 
 /// Ontology upgrade/validate/RDF and RAG association. No database.
@@ -57,6 +60,15 @@ pub fn wave1_router() -> Router {
         .route("/ontology/validate", post(ontology_validate))
         .route("/ontology/rdf", post(ontology_rdf))
         .route("/rag", post(rag_associate))
+}
+
+/// Layout placement and path/grep/embed search. No database.
+pub fn wave2_router() -> Router {
+    Router::new()
+        .route("/layout/place", post(layout_place))
+        .route("/search/path", post(search_path))
+        .route("/search/grep", post(search_grep))
+        .route("/search/embed", post(search_embed))
 }
 
 pub fn listen_allowed(bind: &str, tls: bool) -> Result<(), GateError> {
@@ -445,6 +457,77 @@ async fn rag_associate(Json(body): Json<Value>) -> impl IntoResponse {
         .into_response()
 }
 
+async fn layout_place(Json(body): Json<Value>) -> impl IntoResponse {
+    let layout = body.get("layout").and_then(Value::as_str).unwrap_or("");
+    let ids = body
+        .get("ids")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let count = body.get("count").and_then(Value::as_u64).map(|value| value as usize).unwrap_or(ids.len());
+    match place(layout, &ids) {
+        Ok(placed) => {
+            let positions = placed
+                .into_iter()
+                .map(|(id, x, y)| json!({"id": id, "x": x, "y": y}))
+                .collect::<Vec<_>>();
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "editable": layout_editable(layout),
+                    "engine": pick_engine(count),
+                    "positions": positions,
+                })),
+            )
+                .into_response()
+        }
+        Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
+    }
+}
+
+async fn search_path(Json(body): Json<Value>) -> impl IntoResponse {
+    let edges_owned = body
+        .get("edges")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let pair = item.as_array()?;
+                    let left = pair.first()?.as_str()?.to_string();
+                    let right = pair.get(1)?.as_str()?.to_string();
+                    Some((left, right))
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let edge_refs = edges_owned.iter().map(|(left, right)| (left.as_str(), right.as_str())).collect::<Vec<_>>();
+    let from = body.get("from").and_then(Value::as_str).unwrap_or("");
+    let to = body.get("to").and_then(Value::as_str).unwrap_or("");
+    let path = match relation_path(&edge_refs, from, to) {
+        Some(nodes) => Value::Array(nodes.into_iter().map(Value::String).collect()),
+        None => Value::Null,
+    };
+    (StatusCode::OK, Json(json!({"ok": true, "path": path}))).into_response()
+}
+
+async fn search_grep(Json(body): Json<Value>) -> impl IntoResponse {
+    let text = body.get("text").and_then(Value::as_str).unwrap_or("");
+    let needle = body.get("needle").and_then(Value::as_str).unwrap_or("");
+    let lines = grep_lines(text, needle).into_iter().map(|line| line as u64).collect::<Vec<_>>();
+    (StatusCode::OK, Json(json!({"ok": true, "lines": lines}))).into_response()
+}
+
+async fn search_embed(Json(body): Json<Value>) -> impl IntoResponse {
+    let has_key = body.get("hasKey").and_then(Value::as_bool).unwrap_or(false);
+    let status = match embedding_status(has_key) {
+        SearchStatus::Ok => "ok",
+        SearchStatus::Degraded => "degraded",
+    };
+    (StatusCode::OK, Json(json!({"ok": true, "status": status}))).into_response()
+}
+
 fn doc_from(value: &Value) -> Option<Doc> {
     Some(Doc {
         id: value.get("id").and_then(Value::as_str)?.to_string(),
@@ -702,6 +785,61 @@ mod tests {
         .await;
         assert!(empty.contains("\"empty\":true"), "{empty}");
         assert!(empty.contains("无关联"), "{empty}");
+    }
+
+    #[tokio::test]
+    async fn wave2_loopback_places_layout_and_searches_paths() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router()).await;
+        });
+
+        let free = exchange(addr, &post_json("/layout/place", r#"{"layout":"free","ids":["a","b"]}"#)).await;
+        assert!(free.contains("200"), "{free}");
+        assert!(free.contains("\"ok\":true"), "{free}");
+        assert!(free.contains("\"editable\":true"), "{free}");
+        assert!(free.contains("\"engine\":\"svg\""), "{free}");
+        assert!(free.contains("\"id\":\"a\""), "{free}");
+        assert!(free.contains("\"x\":0"), "{free}");
+        assert!(free.contains("\"y\":0"), "{free}");
+        assert!(free.contains("\"id\":\"b\""), "{free}");
+        assert!(free.contains("\"x\":160"), "{free}");
+
+        let cyto = exchange(
+            addr,
+            &post_json("/layout/place", r#"{"layout":"hierarchy","ids":["a"],"count":1000}"#),
+        )
+        .await;
+        assert!(cyto.contains("200"), "{cyto}");
+        assert!(cyto.contains("\"engine\":\"cytoscape\""), "{cyto}");
+        assert!(cyto.contains("\"editable\":false"), "{cyto}");
+
+        let bad = exchange(addr, &post_json("/layout/place", r#"{"layout":"nope","ids":[]}"#)).await;
+        assert!(bad.contains("400"), "{bad}");
+        assert!(bad.contains("布局不存在"), "{bad}");
+
+        let path = exchange(
+            addr,
+            &post_json("/search/path", r#"{"edges":[["a","b"],["b","c"]],"from":"a","to":"c"}"#),
+        )
+        .await;
+        assert!(path.contains("200"), "{path}");
+        assert!(path.contains("\"ok\":true"), "{path}");
+        assert!(path.contains("\"path\":[\"a\",\"b\",\"c\"]"), "{path}");
+
+        let missing = exchange(addr, &post_json("/search/path", r#"{"edges":[],"from":"a","to":"z"}"#)).await;
+        assert!(missing.contains("200"), "{missing}");
+        assert!(missing.contains("\"path\":null"), "{missing}");
+
+        let grep = exchange(addr, &post_json("/search/grep", r#"{"text":"a\nb","needle":"b"}"#)).await;
+        assert!(grep.contains("200"), "{grep}");
+        assert!(grep.contains("\"lines\":[2]"), "{grep}");
+
+        let degraded = exchange(addr, &post_json("/search/embed", r#"{"hasKey":false}"#)).await;
+        assert!(degraded.contains("200"), "{degraded}");
+        assert!(degraded.contains("\"ok\":true"), "{degraded}");
+        assert!(degraded.contains("\"status\":\"degraded\""), "{degraded}");
     }
 
     fn post_json(path: &str, body: &str) -> String {

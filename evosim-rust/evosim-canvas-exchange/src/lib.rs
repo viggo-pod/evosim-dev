@@ -6,6 +6,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+mod layout;
+
+pub use layout::{layout_editable, pick_engine, place, LAYOUTS};
+
 pub const MAX_CANVAS_BYTES: usize = 32 * 1024 * 1024;
 const SAFE_INT: i64 = (1_i64 << 53) - 1;
 

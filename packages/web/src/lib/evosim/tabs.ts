@@ -40,3 +40,21 @@ export function reorderTabs(tabs: WorkspaceTab[], fromId: string, toId: string) 
   next.splice(to, 0, moved);
   return next;
 }
+
+/** Middle-click (button 1) closes an unpinned tab. Any other button is a no-op. */
+export function closeTabByButton(tabs: WorkspaceTab[], id: string, button: number): WorkspaceTab[] {
+  if (button !== 1) return tabs;
+  const tab = tabs.find((item) => item.id === id);
+  if (!tab || tab.pinned) return tabs;
+  return tabs.filter((item) => item.id !== id);
+}
+
+/** Pull an unpinned tab out of the strip. Pinned tabs stay put. */
+export function detachTab(
+  tabs: WorkspaceTab[],
+  id: string,
+): { remaining: WorkspaceTab[]; detached: WorkspaceTab | null } {
+  const tab = tabs.find((item) => item.id === id);
+  if (!tab || tab.pinned) return { remaining: tabs, detached: null };
+  return { remaining: tabs.filter((item) => item.id !== id), detached: tab };
+}

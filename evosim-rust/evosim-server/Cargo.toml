@@ -10,6 +10,7 @@ publish.workspace = true
 axum = { workspace = true }
 evosim-actions = { path = "../evosim-actions" }
 evosim-auth = { path = "../evosim-auth" }
+evosim-canvas-exchange = { path = "../evosim-canvas-exchange" }
 evosim-mcp-gateway = { path = "../evosim-mcp-gateway" }
 evosim-ontology = { path = "../evosim-ontology" }
 evosim-grounding = { path = "../evosim-grounding" }

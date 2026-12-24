@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ENGINE_THRESHOLD, layoutEditable, pickEngine } from "./graphEngine.ts";
+import { ENGINE_THRESHOLD, highlightIds, layoutEditable, pickEngine } from "./graphEngine.ts";
 
 describe("graph engine", () => {
   it("switches from svg to cytoscape at 1000 nodes", () => {
@@ -33,5 +33,11 @@ describe("graph engine", () => {
     ]) {
       assert.equal(layoutEditable(id), false);
     }
+  });
+
+  it("drops duplicate highlight ids and keeps the first order", () => {
+    assert.deepEqual(highlightIds(["b", "a", "b", "c", "a"]), ["b", "a", "c"]);
+    assert.deepEqual(highlightIds([]), []);
+    assert.deepEqual(highlightIds(["pay"]), ["pay"]);
   });
 });
