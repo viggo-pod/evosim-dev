@@ -2,10 +2,10 @@ import { FileText, X } from "lucide-react";
 import { FaceIcon, NodeGlyph } from "@/components/evosim/face";
 import { groupLabel, nodeCopy, relLabel, t } from "@/lib/evosim/i18n";
 import { canSee, objectAccess } from "@/lib/evosim/engine/wave3";
-import { useEvosim } from "@/lib/evosim/store";
+import { useEvosim, useVisibleObjects } from "@/lib/evosim/store";
 
 export function Inspector({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const objects = useEvosim((state) => state.objects);
+  const objects = useVisibleObjects();
   const selectedId = useEvosim((state) => state.selectedId);
   const role = useEvosim((state) => state.role);
   const select = useEvosim((state) => state.select);

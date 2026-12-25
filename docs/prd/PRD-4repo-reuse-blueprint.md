@@ -122,7 +122,7 @@
 | 能力组件 | 策略 | 上游源与一手核验路径 / 符号 | 改造与自研边界 |
 |---|---|---|---|
 | **插件双阶段注册与沙箱错误隔离** | `Design Reference` | `mind-map`: `simple-mind-map/index.js:68-147,731-767` (`addPlugin`/`removePlugin`/`preload`)<br>`tagspaces` Core: `src/renderer/perspectives/index.tsx:126-234`, `src/renderer/components/RenderPerspective.tsx:186-250` (`PerspectiveBoundary` `ErrorBoundary`)<br>`knovum`: `src-tauri/src/contract_codegen/action_schemas.rs`（JSON Schema 校验） | 在 EvoSim 自研 B10 YAML/JSON 组件沙箱与 C1 四大策略插件注册表时，直接沿用双阶段生命周期、`React.lazy` 缓存与单组件 `ErrorBoundary` 故障隔离契约。 |
-| **A1/A4/F8/C3/C4 主体能力** | `Build-From-Scratch` / 外部蓝本 | 模板引擎继承 GDDWeaver；A4/F8 对接 ApiForge；C3 对接 TencentDB Agent Memory + Graphiti；C4 改写 OpenPencil（仅复用 `tagspaces` Core: `src/renderer/services/zodObjects.ts` 做风格 tag 枚举与 `src/renderer/services/thumbsgenerator.ts` `resizeImg` 生成产物缩略图） | 保持与 `evosim-content-id`（`ContentKind::Memory`/`ModelEntry`）和 B8/B9 草稿-提交工作流的统一接入契约。 |
+| **A1/A4/F8/C3/C4 主体能力** | `Build-From-Scratch` / 外部蓝本 | 模板引擎继承 GDDWeaver；A4/F8 对接 spec2agent；C3 对接 TencentDB Agent Memory + Graphiti；C4 改写 OpenPencil（仅复用 `tagspaces` Core: `src/renderer/services/zodObjects.ts` 做风格 tag 枚举与 `src/renderer/services/thumbsgenerator.ts` `resizeImg` 生成产物缩略图） | 保持与 `evosim-content-id`（`ContentKind::Memory`/`ModelEntry`）和 B8/B9 草稿-提交工作流的统一接入契约。 |
 
 ---
 

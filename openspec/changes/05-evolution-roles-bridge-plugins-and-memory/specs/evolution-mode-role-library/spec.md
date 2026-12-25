@@ -7,7 +7,7 @@
 ## ADDED Requirements
 
 ### Requirement: Zero-to-One Evolution Pipeline and Three-Layer Quality Gate
-The system SHALL execute the 0→1 evolution pipeline from Phase 0 (industry template) through Phase 1 (GDD/implementation docs with Markdown-graph conversion), Phase 1.5 (quality gate `aggregate >= 75`, no dimension `< 40`), Phase 2 (7-step `pre-goal.sh` gate), and Phase 3 (`result/` generation with ApiForge F5 test completion).
+The system SHALL execute the 0→1 evolution pipeline from Phase 0 (industry template) through Phase 1 (GDD/implementation docs with Markdown-graph conversion), Phase 1.5 (quality gate `aggregate >= 75`, no dimension `< 40`), Phase 2 (7-step `pre-goal.sh` gate), and Phase 3 (`result/` generation with spec2agent test completion).
 
 #### Scenario: Block code generation when quality gate or pre-goal check fails
 - **WHEN** a user triggers Phase 3 code generation while any dimension score is below 40, `aggregate` is below 75, or `merge-queue.json` has pending merges

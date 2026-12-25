@@ -11,7 +11,7 @@ import {
   startRun,
   type WorkflowRun,
 } from "@/lib/evosim/engine/wave4";
-import { useEvosim } from "@/lib/evosim/store";
+import { useEvosim, useVisibleObjects } from "@/lib/evosim/store";
 import { nodeCopy, relLabel, t } from "@/lib/evosim/i18n";
 import type { AcceptanceRow } from "@/lib/evosim/types";
 
@@ -22,7 +22,7 @@ const VERDICT = {
 } as const;
 
 export function Wave4Panel() {
-  const objects = useEvosim((state) => state.objects);
+  const objects = useVisibleObjects();
   const selectedId = useEvosim((state) => state.selectedId);
   const setImpactIds = useEvosim((state) => state.setImpactIds);
   const tryAddRelation = useEvosim((state) => state.tryAddRelation);

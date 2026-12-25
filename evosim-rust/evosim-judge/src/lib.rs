@@ -48,7 +48,10 @@ impl DecisionBackend for RuleBackend {
 }
 
 pub fn quality_gate(aggregate: f64, scores: &[i64]) -> Verdict {
-    if !(aggregate >= 75.0) || scores.iter().any(|score| *score < 40) {
+    if !(75.0..=100.0).contains(&aggregate)
+        || scores.is_empty()
+        || scores.iter().any(|score| !(40..=100).contains(score))
+    {
         return Verdict::Failed;
     }
     if scores.iter().any(|score| *score < 60) {
@@ -204,6 +207,7 @@ fn cosine(left: &[f32], right: &[f32]) -> f32 {
 pub fn judge_t3(left: &Subject, right: &Subject, all: &[Subject]) -> Judgment {
     let left_judge = judge_t1(left, all);
     let right_judge = judge_t1(right, all);
+    let tied = right_judge.aggregate == left_judge.aggregate;
     let right_wins = right_judge.aggregate > left_judge.aggregate;
     let winner_id = if right_wins { right.id.clone() } else { left.id.clone() };
     let winner_title = if right_wins { &right.title } else { &left.title };
@@ -217,8 +221,12 @@ pub fn judge_t3(left: &Subject, right: &Subject, all: &[Subject]) -> Judgment {
         },
         dimensions: Vec::new(),
         evidence: vec![format!("object:{}", left.id), format!("object:{}", right.id)],
-        note: format!("{winner_title} 更高，{} 对 {}", left_judge.aggregate, right_judge.aggregate),
-        winner_id: Some(winner_id),
+        note: if tied {
+            format!("双方同分，均为 {}", left_judge.aggregate)
+        } else {
+            format!("{winner_title} 更高，{} 对 {}", left_judge.aggregate, right_judge.aggregate)
+        },
+        winner_id: (!tied).then_some(winner_id),
     }
 }
 
@@ -254,6 +262,9 @@ mod tests {
 
     #[test]
     fn gate_boundaries_and_t1_evidence() {
+        assert_eq!(quality_gate(95.0, &[]), Verdict::Failed);
+        assert_eq!(quality_gate(95.0, &[101]), Verdict::Failed);
+        assert_eq!(quality_gate(f64::INFINITY, &[80]), Verdict::Failed);
         assert_eq!(quality_gate(75.0, &[60, 60, 60]), Verdict::Passed);
         assert_eq!(quality_gate(75.0, &[40, 90, 90]), Verdict::PassedWithWarnings);
         assert_eq!(quality_gate(75.0, &[39, 100, 100]), Verdict::Failed);

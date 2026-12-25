@@ -7,7 +7,7 @@
 ## ADDED Requirements
 
 ### Requirement: Reverse Quality Traceability and Graph Update Quality Audit
-The system SHALL support reverse root-cause tracing from imported ApiForge traceability data, a single result node, or defect images (extracted via controlled Zod visual schemas, degrading to trace-only analysis when no image is provided) with suspicious-path canvas/fishbone highlighting, and SHALL audit AI graph update traces to report whether graph quality is improving or degrading.
+The system SHALL support reverse root-cause tracing from imported spec2agent traceability data, a single result node, or defect images (extracted via controlled Zod visual schemas, degrading to trace-only analysis when no image is provided) with suspicious-path canvas/fishbone highlighting, and SHALL audit AI graph update traces to report whether graph quality is improving or degrading.
 
 #### Scenario: Trace defect image and traceability record back to root-cause chain
 - **WHEN** a quality engineer imports a defect image and failure record for reverse traceability

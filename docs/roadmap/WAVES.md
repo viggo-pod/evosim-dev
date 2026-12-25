@@ -1,5 +1,7 @@
 # EvoSim Wave 0–5 工程交付路线图 (`docs/roadmap/WAVES.md`)
 
+先写[分项 E2E 脚本](../../scripts/e2e/README.md)，再运行集成测试。按[实测矩阵](../checklists/workbench-grok-review.md)区分本地回归与完整验收。
+
 > **定位**：将 EvoSim 的 2.x / 3.x / 4.x / 5.x 产品能力与四仓一手源码复用重组为按技术依赖顺序推进的 **6 个交付 Wave（Wave 0–5）**，最大化 **10-Crate Rust 内核** 与 **React/TS 前端画布工作台** 的并行吞吐。
 > **上游需求真源**：`/root/codespace/docs/feature/evosim-feature-analysis.md`
 > **上游四仓参考地址**：
@@ -62,7 +64,7 @@
 |  Caps: evolution-mode-role-library | cross-app-bridge-export                |
 |        editor-creation-plugin-system | memory-hub-and-canvas-ai             |
 |  (A1, A2, F8, A4, A5, B10, C1, C3, C4)                                      |
-|  - Rust/Backend: A4 ApiForge Scheduler + A5 Package/MCP + Graphiti/Memory   |
+|  - Rust/Backend: A4 spec2agent Scheduler + A5 Package/MCP + Graphiti/Memory   |
 |  - Web : A1/A2 MD<->Graph + XMind/PDF/HTML/.tsec Export + B10/C1 + C4 GenAI |
 +-----------------------------------------------------------------------------+
 ```
@@ -103,8 +105,8 @@ Wave | Rust Core Track (10 Zero-Tauri Crates)                | Web / Frontend Tr
      |      check_answers + resumable DecisionJob)           | dual-view switcher + F6/C14 Gap/Action panel
      | + ImpactPropagationEngine (knovum relations.rs)       |
 -----+-------------------------------------------------------+------------------------------------------------------
- W5  | A4 ApiForge Unix Socket/gRPC Scheduler,               | A1/A2 markdownTo/toMarkdown + industry role packs,
-     | A5 ZIP/tar.gz/HTML receipt & ApiForge F2+F4 bridge,   | A5 Export.js/ExportPDF/ExportXMind + .tsec envelope,
+ W5  | A4 spec2agent Unix Socket/gRPC Scheduler,               | A1/A2 markdownTo/toMarkdown + industry role packs,
+     | A5 ZIP/tar.gz/HTML receipt & spec2agent bridge,   | A5 Export.js/ExportPDF/ExportXMind + .tsec envelope,
      | C3 TencentDB Agent Memory + Graphiti dual-layer client| B10 YAML component sandbox (ErrorBoundary) + C1,
      |                                                       | C4 OpenPencil streaming canvas image generation UI
 -----+-------------------------------------------------------+------------------------------------------------------
@@ -155,7 +157,7 @@ Wave | Rust Core Track (10 Zero-Tauri Crates)                | Web / Frontend Tr
 
 ### Wave 5：演化生态、跨 App 桥接、创造模式与记忆/生图（Milestone M5 · GA Release）
 - **OpenSpec Change**：`05-evolution-roles-bridge-plugins-and-memory`（`evolution-mode-role-library`, `cross-app-bridge-export`, `editor-creation-plugin-system`, `memory-hub-and-canvas-ai`）
-- **核心交付**：`A1` 0→1 演化模式 + `A2` 行业角色库、`F8` 外部 RAG 消费 + `A4` ApiForge 调度器 + `A5` 双类资产导出（代码包 + PNG/SVG/PDF/XMind/HTML 收据 + `.tsec` 加密配置 + 产出项目 SDK/OpenAPI/SKILL/MCP）、`B10` 编辑器创造模式 + `C1` 2.x 策略接口扩展落地、`C3` 双层记忆中枢 + `C4` 画布 AI 生图。
+- **核心交付**：`A1` 0→1 演化模式 + `A2` 行业角色库、`F8` 外部 RAG 消费 + `A4` spec2agent 调度器 + `A5` 双类资产导出（代码包 + PNG/SVG/PDF/XMind/HTML 收据 + `.tsec` 加密配置 + 产出项目 SDK/OpenAPI/SKILL/MCP）、`B10` 编辑器创造模式 + `C1` 2.x 策略接口扩展落地、`C3` 双层记忆中枢 + `C4` 画布 AI 生图。
 - **退出准则（Exit Criteria）**：
   1. `TC-09`、`TC-11`、`TC-12`、`TC-14`、`TC-15`、`TC-20`（B10 子项）、`TC-23`、`TC-25`、`TC-26` 全部通过；叠加 W1–W4 形成全部 23 项 `TC-02..TC-27` 全绿回归报告。
   2. AGPL-3.0 全量发布合规审查（含 §13 网络源码入口、`NOTICE`、`THIRD_PARTY_LICENSES/`、零 `tagspacespro/`、零第三方商标混用）签字放行。
@@ -173,4 +175,4 @@ Wave | Rust Core Track (10 Zero-Tauri Crates)                | Web / Frontend Tr
 | **R-05** | **多 Agent 并发覆写、符号链接逃逸与受保护配置篡改**：多 CLI 并发写同文件或绕过路径校验修改 `.git`/`AGENTS.md`/`.env*` | Wave 3 | **高** | 所有写操作强制收敛至 `evosim-fs-guard`（`WriteTurn` + `Precondition` + `conflict_name` + `Protection` + `scope::fold` + `still_inside()` TOCTOU 复验 + `trash::trash`），禁止业务层直调 `std::fs`（`ADR-0004`/`ADR-0005`）。 |
 | **R-06** | **检索后清洗导致的数据越权泄露（C16）**：无权本体对象进入 LLM Prompt 后再过滤存在提示词注入泄露风险 | Wave 2–3 | **高** | 强制 `governance.accessLevel` 与 `Space Grant` 下推至 `evosim-search` 的 SQL `WHERE` 与 LanceDB `IndexScope` 过滤条件；`grants::authorize` 零缓存 + 审计 Fail-Closed（`ADR-0004`）。 |
 | **R-07** | **n8n DAG 引擎与 Rust `evosim-actions` 状态机跨语言同步漂移** | Wave 4 | **中** | 提前在 Wave 0 用 `schemars 1.2` + `ts-rs 12` 冻结 Workflow DSL 与 `ActionInvocationRequest`/`Outcome` 契约，以 `evosim-actions` 为持久化 Run/Step 单一真相源，n8n 执行层仅作为无状态/受控 Worker 执行 step。 |
-| **R-08** | **跨 App 依赖可用性（ApiForge / OmniWatch / Memory Hub）拖慢核心交付** | Wave 4–5 | **中** | 针对 ApiForge（F8/A4/A5）与 Memory Hub（C3）在 Wave 4 提供契约级 Mock Adapter；保持清晰降级语义（F8/F4 远程不可用明确报错不扣额，C19 无 Key 降级纯词法）。 |
+| **R-08** | **跨 App 依赖可用性（spec2agent / OmniWatch / Memory Hub）拖慢核心交付** | Wave 4–5 | **中** | 针对 spec2agent（F8/A4/A5）与 Memory Hub（C3）在 Wave 4 提供契约级 Mock Adapter；保持清晰降级语义（F8/F4 远程不可用明确报错不扣额，C19 无 Key 降级纯词法）。 |

@@ -16,10 +16,10 @@
 
 ### 1.1 产品定位
 
-EvoSim 面向电子烟制造业及广义软硬件研发、生产制造（MF）、跨境电商（CB）、营销内容（MC）与传统 OA/ERP 场景，是三 App 体系（**ApiForge** · **EvoSim** · **OmniWatch**）的**中台核心**：
+EvoSim 面向电子烟制造业及广义软硬件研发、生产制造（MF）、跨境电商（CB）、营销内容（MC）与传统 OA/ERP 场景，是三 App 体系（**spec2agent** · **EvoSim** · **OmniWatch**）的**中台核心**：
 
 - **Evolution（0→1 系统设计演化）**：依托行业模板引擎、预设 Agent 角色库与多 Agent 并行协同，将空白构想逐模块拆解为类型化知识图谱、GDD/实现文档并通过三层质量门禁产出可部署代码仓库（`result/`）。
-- **Simulation（沙盘推演与质量反推）**：导入 ApiForge 项目数据、追溯数据或单节点，正向执行确定性变更影响传播分析（F2/C13），反向执行不良结果/图片多模态根因追溯与图谱更新质量审计（B3/C15）。
+- **Simulation（沙盘推演与质量反推）**：导入 spec2agent 项目数据、追溯数据或单节点，正向执行确定性变更影响传播分析（F2/C13），反向执行不良结果/图片多模态根因追溯与图谱更新质量审计（B3/C15）。
 
 ### 1.2 跨 App 职责边界（强制不变量）
 
@@ -30,7 +30,7 @@ EvoSim 面向电子烟制造业及广义软硬件研发、生产制造（MF）�
 |                                                                         |
 |  +------------------+   F8: KB.Query (RAG/BM25)     +----------------+  |
 |  |                  | <---------------------------- |                |  |
-|  |    ApiForge      |   A4: Unix Socket / gRPC      |     EvoSim     |  |
+|  |    spec2agent      |   A4: Unix Socket / gRPC      |     EvoSim     |  |
 |  | (Parse/RAG/Mock/ | <---------------------------- | (Graph/OAG/    |  |
 |  |  Eval/CodeRead/  |   A5-P2: F2 Scan + F4 MCP/SDK |  DAG/Sim/      |  |
 |  |  F5 Test Mock)   | ----------------------------> |  Multi-Agent)  |  |
@@ -46,8 +46,8 @@ EvoSim 面向电子烟制造业及广义软硬件研发、生产制造（MF）�
 +-------------------------------------------------------------------------+
 ```
 
-1. **外部 RAG 检索不重造（F8）**：EvoSim 不承载外部知识库 RAG 存储与检索引擎，统一经 ApiForge 2.x 查询接口消费（无 Embedding 额度时自动使用 ApiForge 接口侧 BM25 兜底）。
-2. **产出项目接口扫描不重造（A5 产物二）**：EvoSim 仅负责编排调度，经 A4 Scheduler 调用 ApiForge F2（代码读取）+ F4（Skill/MCP 封装）生成 SDK / OpenAPI / `SKILL.md` / MCP Server JSON。
+1. **外部 RAG 检索不重造（F8）**：EvoSim 不承载外部知识库 RAG 存储与检索引擎，统一经 spec2agent 查询接口消费（无 Embedding 额度时自动使用 spec2agent 接口侧 BM25 兜底）。
+2. **产出项目接口扫描不重造（A5 产物二）**：EvoSim 仅负责编排调度，经 A4 Scheduler 调用 spec2agent 的代码读取与 Skill/MCP 封装能力生成 SDK / OpenAPI / `SKILL.md` / MCP Server JSON。
 3. **编排服务 API 分层对外（F4）**：`POST /reasoning/run`（固定推演模板，订阅层开放，供 OmniWatch A1 消费）与 `POST /workflow/{id}/run`（自定义 workflow DSL，企业级独占，双向 TLS + API Key + 审计）。
 
 ---
@@ -57,7 +57,7 @@ EvoSim 面向电子烟制造业及广义软硬件研发、生产制造（MF）�
 | 用户层级 | 部署与付费形态 | 典型角色 | 关键断点与可用范围 |
 |---|---|---|---|
 | **普通用户（Free）** | SaaS Free / 本地 CLI 直连 | 独立工程师、方案设计师 | 2.x 全管线（F2–F10）、C13 确定性推演、C17 基础查询与待办写入、B8/B9 草稿回退、B11 BYOK；无 API Key 时 C19 降级全文；不含 A4/A5 导出与 B3 企业追溯。 |
-| **增强用户（Plus 订阅）** | SaaS Plus 订阅 + 积分导出 | 研发骨干、行业顾问 | 完整 2.x + 3.x 订阅能力（A1 演化模式、A2 行业角色包、A4 ApiForge 调度、A5 代码库与接口资产导出、F4 `POST /reasoning/run` 推演模板）+ B10 自定义编辑器 + C19 语义增强。 |
+| **增强用户（Plus 订阅）** | SaaS Plus 订阅 + 积分导出 | 研发骨干、行业顾问 | 完整 2.x + 3.x 订阅能力（A1 演化模式、A2 行业角色包、A4 spec2agent 调度、A5 代码库与接口资产导出、F4 `POST /reasoning/run` 推演模板）+ B10 自定义编辑器 + C19 语义增强。 |
 | **企业协作（Business 私有化）** | 私有化 Docker / 集群部署 | 制造质量团队、企业研发管理、安全审计员 | 全量 2.x/3.x/4.x/5.x 能力：独占 B3 质量追溯与图谱审计、六角色 RBAC + C16 三维授权、B11 `/admin` 多模型配额中心、F4 自定义 workflow 编排 API、C17 全量本体治理与 C18 企业级图谱关联。 |
 
 ---
@@ -81,7 +81,7 @@ EvoSim 面向电子烟制造业及广义软硬件研发、生产制造（MF）�
                                                                        |
                                                                        v
 [Cross-Cutting Base]  <------------------------------------>  [Stage 5: Export & Eco]
-  F4 (DAG->DSL->LLM) | B8-B9 (Draft-Commit-Checkpoint)         A4 (ApiForge Scheduler)
+  F4 (DAG->DSL->LLM) | B8-B9 (Draft-Commit-Checkpoint)         A4 (spec2agent Scheduler)
   F3/F8/C16/C18/C19 (Hybrid Search + Guardrails)               A5 (Code + API + Canvas)
   F10/B12 (Multi-Window + Cmd Palette) | B11 | RBAC | Memory   B10/C1 (Creation/Plugins)
 ```
@@ -93,7 +93,7 @@ EvoSim 面向电子烟制造业及广义软硬件研发、生产制造（MF）�
 ### 4.1 2.x 稳定版本（F2–F10）
 
 #### F2：沙盘推演模式（`sandbox-simulation-engine`）
-- **核心流程**：导入 ApiForge 项目数据或单个目标节点 → 执行图拓扑传播（结合语义边权重排序）→ 输出变更影响范围报告（支持分章叙事与交互式影响落图回放）。
+- **核心流程**：导入 spec2agent 项目数据或单个目标节点 → 执行图拓扑传播（结合语义边权重排序）→ 输出变更影响范围报告（支持分章叙事与交互式影响落图回放）。
 - **异常处理与边界**：
   - 单节点 ID 不存在 → 提示未命中并引导 F3 搜索定位；导入数据与 Schema 不符 → 拒绝导入并逐字段列出差异。
   - 孤立节点推演 → 影响集为起点自身，报告明确标注“无可传播影响路径”，禁止输出空报告。
@@ -125,8 +125,8 @@ EvoSim 面向电子烟制造业及广义软硬件研发、生产制造（MF）�
   1. **对话驱动 Gap 发现**：PTY 闲置检测 → 后台注入 `/btw` → `StreamParser` 提取 `<btw_result>` → 落盘 `btw_sessions/*.json` → 多浮窗展示并引导追问补全（PTY 无效经 `gap-detect-error` 降级）。
   2. **拓扑与历史驱动主动建议**：事件驱动刷新（图谱加载/B9 提交/Gap 落图），基于图依赖出/入度、阻塞链路、孤立节点、5 类知识健康巡检与 `quality-history.ts` 历史低分模式输出 Top-N 建议，支持“处理（跳转定位）”与“忽略（写入噪声表）”。
 
-#### F8：RAG 知识库检索（经 ApiForge 接口，`cross-app-bridge-export`）
-- 在搜索框提供与 F3 并列的「知识库」域，面向企业级外部知识库；查询经 ApiForge 2.x 接口执行（个人/Plus 本地 CLI 直连，订阅/企业经 A4 Scheduler），返回命中强制附来源引用链；接口不可用时明确报错等待恢复，无 Embedding 额度时接口侧 BM25 兜底保持可用。
+#### F8：RAG 知识库检索（经 spec2agent 接口，`cross-app-bridge-export`）
+- 在搜索框提供与 F3 并列的「知识库」域，面向企业级外部知识库；查询经 spec2agent 接口执行（个人/Plus 本地 CLI 直连，订阅/企业经 A4 Scheduler），返回命中强制附来源引用链；接口不可用时明确报错等待恢复，无 Embedding 额度时接口侧 BM25 兜底保持可用。
 
 #### F9：知识图谱引擎与多布局图谱渲染（`graph-engine-multi-layout`）
 - **图谱底座**：Phase 0 导入/创建项目 → 解析拆解为节点知识图谱 → ReactFlow（`@xyflow/react`）统一渲染（`GraphCanvas` + `NodePopup`），持久化 `node-index.json`、`edges.json` 与 `node-contents/{nodeId}.json`；支持三域独立 YAML 节点类型注册表（`design`/`code`/`document`）与标准 **JSON Canvas 1.0（`.canvas`）** 双向导入导出。
@@ -143,24 +143,24 @@ EvoSim 面向电子烟制造业及广义软硬件研发、生产制造（MF）�
 ### 4.2 3.x 订阅版本（A1–A5）
 
 #### A1：演化模式（0→1，`evolution-mode-role-library`）
-- 端到端产品化管线：空白起步 → 选择行业模板骨架（`project.json` + `gdd/` + `implementation/`，支持 Markdown 大纲双向解析）→ 逐模块设计 → **Phase 1.5 质量评估门禁**（三层递进评分，`aggregate >= 75` 且无单维度 `< 40`）→ **Phase 2 `pre-goal.sh` 7 步校验**（前端按钮级 + 模态弹窗 + Hook 脚本三层防御）→ **Phase 3 代码生成至 `result/`** → 经 ApiForge F5（前端数据模拟）补齐自动化测试。
+- 端到端产品化管线：空白起步 → 选择行业模板骨架（`project.json` + `gdd/` + `implementation/`，支持 Markdown 大纲双向解析）→ 逐模块设计 → **Phase 1.5 质量评估门禁**（三层递进评分，`aggregate >= 75` 且无单维度 `< 40`）→ **Phase 2 `pre-goal.sh` 7 步校验**（前端按钮级 + 模态弹窗 + Hook 脚本三层防御）→ **Phase 3 代码生成至 `result/`** → 经 spec2agent 补齐自动化测试。
 
 #### A2：预设 Agent 角色库（`evolution-mode-role-library`）
 - 提供覆盖游戏、制造、物联网、电商、合规等行业的预设 Agent 角色配置注册表（内置只读官方包 + 工作区可扩展包），每份模板包含 Agent 角色定义、方法论 Skill 链、行业受控标签包与校验规则；与 F5 多 CLI 能力标签互补（A2 定方法论，F5 定执行者能力）。
 
-#### A4：ApiForge 调度器（`cross-app-bridge-export`）
-- 订阅/企业部署下由 EvoSim 前端图形化调度 ApiForge 全量 CLI（`parse` / `read-code` / `preview` / `gen-eval --with-mock` / `export-rag` / `package` / `export-project`），采用单容器单任务排队 + 进程级水平扩展，经 Unix Socket（单机）或 gRPC（跨节点）零公网暴露通信，任务状态与产出回调前端。
+#### A4：spec2agent 调度器（`cross-app-bridge-export`）
+- 订阅/企业部署下由 EvoSim 前端图形化调度 spec2agent 适配任务（`parse` / `read-code` / `preview` / `gen-eval --with-mock` / `export-rag` / `package` / `export-project`），采用单容器单任务排队 + 进程级水平扩展，经 Unix Socket（单机）或 gRPC（跨节点）零公网暴露通信，任务状态与产出回调前端。
 
 #### A5：导出代码库与接口资产（`cross-app-bridge-export`）
 - **产物一 · 代码库与图谱资产包**：异步打包服务端 `/data/[project]/result/`（含构建脚本、Dockerfile、README）为 ZIP/tar.gz（单包上限 `2GB`，超限提示按子目录分批；临时签名下载链接 TTL `1h`，过期凭清单免重打包重签）+ 图谱可视化快照（自包含离线 HTML、PNG/SVG/PDF、XMind/Markdown/JSON Canvas 1.0，导出收据绑定 spec SHA-256）+ 支持 PBKDF2/AES-256-GCM 加密配置信封（`.tsec`/`.json`）；两条导出链路解耦互不阻塞。
-- **产物二 · 产出项目的接口资产**：前置校验（必须为软件/系统类项目且 Docker 应用已运行）→ 经 A4 调度 ApiForge F2+F4 扫描并封装为 SDK / OpenAPI JSON / `SKILL.md` / MCP Server JSON 写入共享卷 `/data/output/`；失败重试 `1` 次，部分成功保留已生成格式；无暴露接口返回正常完成态提示。
+- **产物二 · 产出项目的接口资产**：前置校验（必须为软件/系统类项目且 Docker 应用已运行）→ 经 A4 调度 spec2agent 扫描并封装为 SDK / OpenAPI JSON / `SKILL.md` / MCP Server JSON 写入共享卷 `/data/output/`；失败重试 `1` 次，部分成功保留已生成格式；无暴露接口返回正常完成态提示。
 
 ---
 
 ### 4.3 4.x 企业版本（B3, B8–B12, RBAC）
 
 #### B3：质量追溯与图谱更新质量审计（`quality-traceability-judge`）
-- **反向根因追溯**：导入 ApiForge 追溯数据或单个“结果”节点（支持多模态图片不良输入经 vision LLM + Zod 结构化解析；无图降级为纯追溯数据反推）→ 反向定位可疑根因节点并在图谱/鱼骨图上逐跳脉冲高亮可疑链路。
+- **反向根因追溯**：导入 spec2agent 追溯数据或单个“结果”节点（支持多模态图片不良输入经 vision LLM + Zod 结构化解析；无图降级为纯追溯数据反推）→ 反向定位可疑根因节点并在图谱/鱼骨图上逐跳脉冲高亮可疑链路。
 - **图谱更新质量审计（数据闭环）**：基于 Langfuse trace + Fail-Closed 审计日志 + Canonical Diff + 5 类图谱健康巡检，分析重复节点、错误关系、无溯源证据与更新频率，定期输出“图谱越用越准”或“越用越脏”审计结论并反哺 C17 治理。
 
 #### B8：用户自定义节点操作（`draft-commit-checkpoint`）
@@ -177,7 +177,7 @@ EvoSim 面向电子烟制造业及广义软硬件研发、生产制造（MF）�
 - 将编辑器底部栏、顶部栏、侧边栏、右键菜单、多类型样式栏全部外接为 YAML/JSON 列表型可扩展组件；暴露纯内部 API 接口层允许 AI 在项目内对组件列表执行 CRUD，经 JSON Schema 校验与 B9 草稿-提交流程持久化；所有用户/AI 自定义组件运行在独立沙箱与 React `ErrorBoundary` 隔离边界内，不改核心引擎。
 
 #### B11：多模型管理 Admin Panel（`security-rbac-mcp-guardrails`）
-- 面向 ApiForge B7 统一 LLM 适配层提供企业级管理面：服务端 JSON 多模型注册表（按租户隔离 SYSTEM/CUSTOM Provider）、`/admin` 管理面板（模型管理、访问码、配额/额度、调用量与成本可观测，按 RBAC 角色开放）及全层可用的 **BYOK**（支持 OpenAI 兼容端点，本地/服务端采用 PBKDF2+AES-256-GCM 静态加密凭据）。
+- 面向 spec2agent 统一 LLM 适配层提供企业级管理面：服务端 JSON 多模型注册表（按租户隔离 SYSTEM/CUSTOM Provider）、`/admin` 管理面板（模型管理、访问码、配额/额度、调用量与成本可观测，按 RBAC 角色开放）及全层可用的 **BYOK**（支持 OpenAI 兼容端点，本地/服务端采用 PBKDF2+AES-256-GCM 静态加密凭据）。
 
 #### B12：全局命令面板（`multi-window-workspace-ui`）
 - 将 F3 的 `⌘K` / `Ctrl+P` 搜索框升级为全局统一命令入口，收纳布局切换（`layout flowchart`）、语义/全文/对象检索（`search ...`）、节点深链跳转（`goto sys-battle`，对齐 hash 扁平 query 分享格式）、导出（`export project`）与帮助；内置焦点白名单快捷键防劫持机制，不与编辑器/终端按键冲突。
@@ -226,7 +226,7 @@ EvoSim 面向电子烟制造业及广义软硬件研发、生产制造（MF）�
 
 - **输入 Schema**：`{ subject, task, dimensions[], rubric, evidence[], context }`
 - **输出 Schema**：`{ scores: { [dimension]: { score: 0..100, reason, evidence_refs[] } }, aggregate, verdict: 'passed' | 'passed_with_warnings' | 'failed' }`
-- **维度注册表**：共享 5 维（完整性/准确性/一致性/证据支撑/可执行性·语义覆盖）+ EvoSim 专属（GDD 一致性/接口完整性/OAG 增强有效性）+ OmniWatch 专属 + ApiForge 预留。
+- **维度注册表**：共享 5 维（完整性/准确性/一致性/证据支撑/可执行性·语义覆盖）+ EvoSim 专属（GDD 一致性/接口完整性/OAG 增强有效性）+ OmniWatch 专属 + spec2agent 预留。
 - **三类模板**：`T1` 单对象评分（A1 Phase 1.5）、`T2` 多对象排序评分、`T3` A/B 对比评分（5.x C2）；统一基于「规则 → 嵌入 → LLM」三层递进降本与声明式热扩展 JSON `DecisionSchema` 执行。
 - **共享默认门限**：`aggregate >= 75` 且无任何单维度 `< 40`（允许各 App 配置覆盖），强制每条结论附带非空 `evidence_refs[]`。
 
@@ -275,12 +275,12 @@ EvoSim 不自建底层记忆存储，以**消费者**接入双层记忆底座：
 | **TC-05** | `F4` | `04-orchestration-simulation-and-llm-judge` | 执行含依赖 Step 的 workflow DSL 并在中途强制中断后恢复 | 按拓扑顺序执行；断点续跑成功不重复产生副作用；编排服务 API 远程可调且带审计记录 |
 | **TC-06** | `F5` | `03-security-mcp-agent-write-and-checkpoints` | 多终端并行推进同一项目；多 CLI 协同并注入调用失败 | 子树锁 + worktree + 乐观锁生效无写冲突；`merge-queue.json` 清空方可进入代码生成；场景选择推荐不强制；失败重试 2 次降级单 Agent |
 | **TC-07** | `F6` | `04-orchestration-simulation-and-llm-judge` | 结束一轮对话并查看主动建议面板 | 自动触发后台 `/btw` gap 分析展示缺口且可追问补全；拓扑阻塞与历史低分风险信号可触发 Top-N 建议 |
-| **TC-09** | `F8` | `05-evolution-roles-bridge-plugins-and-memory` | 经 ApiForge 查询接口跨库检索；停用 Embedding 额度复测 | 外部 RAG 命中并附来源引用链；无 Embedding 额度时接口侧 BM25 兜底仍可返回结果（EvoSim 不承载 RAG 引擎） |
+| **TC-09** | `F8` | `05-evolution-roles-bridge-plugins-and-memory` | 经 spec2agent 查询接口跨库检索；停用 Embedding 额度复测 | 外部 RAG 命中并附来源引用链；无 Embedding 额度时接口侧 BM25 兜底仍可返回结果（EvoSim 不承载 RAG 引擎） |
 | **TC-10** | `F9` | `02-multimodal-canvas-layout-and-search` | 导入项目；自动/手动切换 15 种布局；加载 1,000+ 节点 | 生成 ReactFlow 图谱并正确落盘 `node-index.json`/`edges.json`；15 种布局切换与自动推荐正常（14 只读 + 1 可编辑）；1k+ 节点切换 Cytoscape.js |
-| **TC-11** | `A1` | `05-evolution-roles-bridge-plugins-and-memory` | 空白起步 → 选行业模板 → 完整方案 → 代码生成 | 产出 `result/` 代码；质量门（`aggregate >= 75` 且无维 `< 40`）拦截低质量产物；生成代码经 ApiForge F5 补齐测试 |
+| **TC-11** | `A1` | `05-evolution-roles-bridge-plugins-and-memory` | 空白起步 → 选行业模板 → 完整方案 → 代码生成 | 产出 `result/` 代码；质量门（`aggregate >= 75` 且无维 `< 40`）拦截低质量产物；生成代码经 spec2agent 补齐测试 |
 | **TC-12** | `A2` | `05-evolution-roles-bridge-plugins-and-memory` | 加载指定行业模板（如制造/物联网） | 对应行业 Agent 角色、Skill 链、预设标签包与校验规则自动生效 |
 | **TC-13** | `B3` | `04-orchestration-simulation-and-llm-judge` | 输入不良结果/图片反推根因；执行多轮图谱更新后查看审计 | 高亮可疑根因链路；AI 图谱更新 trace 聚合输出「越用越准/越用越脏」审计结论 |
-| **TC-14** | `A4` | `05-evolution-roles-bridge-plugins-and-memory` | 从 EvoSim 前端依次调度 ApiForge 全量 CLI | 全 CLI 可调度；单容器单任务排队不互踩；执行结果准确回调前端 |
+| **TC-14** | `A4` | `05-evolution-roles-bridge-plugins-and-memory` | 从 EvoSim 前端依次调度 spec2agent 适配任务 | 全部 7 种 EvoSim 任务可调度；单容器单任务排队不互踩；执行结果准确回调前端 |
 | **TC-15** | `A5` | `05-evolution-roles-bridge-plugins-and-memory` | 导出 `result/` 包与图谱快照；对已部署容器导出接口资产 | ZIP/tar.gz 含代码/构建/部署配置 + 图谱快照可用；扫描封装产出 SDK/OpenAPI/`SKILL.md`/MCP JSON |
 | **TC-17** | `C13–C16` | `03` / `04` | 分别验证确定性传播、缺口闭环、推理链与访客检索隔离 | C13 确定性精确计算；C14 缺口自动建待办→注 Prompt→回写；C15 双视图推理链可查；C16 无权对象在检索层零泄露 |
 | **TC-18** | `C17` | `01-foundation-ontology-vdfs-and-tags` | 节点升级本体对象并注入缺必填/越基数非法字段；移动关联源文件 | Schema 实时校验拦截非法编辑；对象↔文本互索引可双向回溯且文件搬家后基于 VDFS 内容哈希不断链 |

@@ -1,5 +1,7 @@
 # EvoSim 规格一致性与端到端验收门禁检查清单 (`CHECKLIST-spec-and-acceptance-gates.md`)
 
+先写[分项 E2E 脚本](../../scripts/e2e/README.md)，再运行集成测试。按[实测矩阵](../checklists/workbench-grok-review.md)区分本地回归与完整验收。
+
 > **适用范围**：Wave 0 规格冻结、Wave 1–5 里程碑退出与 GA 发布总验收。
 > **上游需求与验收真源**：`/root/codespace/docs/feature/evosim-feature-analysis.md`
 > **上游四仓参考地址**：
@@ -42,13 +44,13 @@
 | [ ] | **TC-05** | `F4` | `04-orchestration-simulation-and-llm-judge` | `workflow-dag-orchestration` | 执行含依赖 step 的 workflow DSL 并在中途中断后恢复 → 按依赖拓扑执行 + 编译期校验通过 + 断点续跑成功；远程调用 `/workflow/{id}/*` 与 `/reasoning/*` 编排服务 API 正常 |
 | [ ] | **TC-06** | `F5` | `03-security-mcp-agent-write-and-checkpoints` | `multi-agent-parallel-collab` | 多终端并行推进同一项目并注入多 CLI 失败 → 子树锁（`lock/*.lock`）+ worktree 隔离无写冲突；`merge-queue.json` 清空方可进代码生成；多 CLI 能力标签与不强制场景选择生效；失败重试 2 次后降级单 Agent |
 | [ ] | **TC-07** | `F6` | `04-orchestration-simulation-and-llm-judge` | `gap-detection-action-loop` | 结束一轮对话 → PTY 闲置触发 `/btw` + `StreamParser` 自动 gap 分析并在 `BtwPanel` 展示缺口、可反哺追问补全；拓扑/历史风险建议触发且只读不自动改节点 |
-| [ ] | **TC-09** | `F8` | `05-evolution-roles-bridge-plugins-and-memory` | `cross-app-bridge-export` | 经 ApiForge 查询接口发起跨库检索并停用 Embedding 额度复测 → 跨库命中附引用链；无额度时 ApiForge 接口侧 BM25 兜底可用；接口不可用时明确报错（EvoSim 不自建外部 RAG 引擎） |
+| [ ] | **TC-09** | `F8` | `05-evolution-roles-bridge-plugins-and-memory` | `cross-app-bridge-export` | 经 spec2agent 查询接口发起跨库检索并停用 Embedding 额度复测 → 跨库命中附引用链；无额度时 spec2agent 接口侧 BM25 兜底可用；接口不可用时明确报错（EvoSim 不自建外部 RAG 引擎） |
 | [ ] | **TC-10** | `F9` | `02-multimodal-canvas-layout-and-search` | `graph-engine-multi-layout` | 导入项目 + 切换 15 种布局 + 加载 `1000+` 节点 → 生成 ReactFlow 图谱且 `node-index.json`/`edges.json` 落盘正确；15 种布局自动推荐与手动切换正常（仅 Free Workflow Canvas 可编辑）；`1k+` 节点切换 Cytoscape.js |
-| [ ] | **TC-11** | `A1` | `05-evolution-roles-bridge-plugins-and-memory` | `evolution-mode-role-library` | 空白起步 → 行业模板 → 完整方案 → `result/` 代码 → Phase 1.5 质量门（`aggregate >= 75` 且无维度 `< 40`）拦截低质量；Phase 2 `pre-goal.sh` 7 步校验生效；生成代码测试经 ApiForge F5 补齐 |
+| [ ] | **TC-11** | `A1` | `05-evolution-roles-bridge-plugins-and-memory` | `evolution-mode-role-library` | 空白起步 → 行业模板 → 完整方案 → `result/` 代码 → Phase 1.5 质量门（`aggregate >= 75` 且无维度 `< 40`）拦截低质量；Phase 2 `pre-goal.sh` 7 步校验生效；生成代码测试经 spec2agent 补齐 |
 | [ ] | **TC-12** | `A2` | `05-evolution-roles-bridge-plugins-and-memory` | `evolution-mode-role-library` | 加载游戏/制造/物联网/电商/合规行业模板 → 预设 Agent 角色 + Skill 链 + 校验规则与只读官方行业标签包生效 |
 | [ ] | **TC-13** | `B3` | `04-orchestration-simulation-and-llm-judge` | `quality-traceability-judge` | 输入不良结果/图片反推根因 + 执行多轮图谱更新查看审计 → 定位问题节点并高亮可疑链路（支持 Fishbone 因果视图）；输出基于 trace 的「越用越准/越用越脏」审计结论 |
-| [ ] | **TC-14** | `A4` | `05-evolution-roles-bridge-plugins-and-memory` | `cross-app-bridge-export` | 前端调度 ApiForge 全 CLI（`parse`/`read-code`/`preview`/`gen-eval --with-mock`/`export-rag`/`package`/`export-project`）→ 全 CLI 可调度、单容器单任务排队、结果回调前端 |
-| [ ] | **TC-15** | `A5` | `05-evolution-roles-bridge-plugins-and-memory` | `cross-app-bridge-export` | 导出产物一（`result/` 包 + 图谱快照）与产物二（部署后接口资产）→ ZIP/tar.gz 含代码/构建脚本/部署配置（1h 签 URL，2GB 分批）+ 自包含 HTML/PNG/SVG/PDF/XMind/JSON Canvas；部署后项目经 A4 调 ApiForge 产出 SDK/OpenAPI/SKILL.md/MCP JSON |
+| [ ] | **TC-14** | `A4` | `05-evolution-roles-bridge-plugins-and-memory` | `cross-app-bridge-export` | 前端调度 spec2agent 适配任务（`parse`/`read-code`/`preview`/`gen-eval --with-mock`/`export-rag`/`package`/`export-project`）→ 全部 7 种 EvoSim 任务可调度、单容器单任务排队、结果回调前端 |
+| [ ] | **TC-15** | `A5` | `05-evolution-roles-bridge-plugins-and-memory` | `cross-app-bridge-export` | 导出产物一（`result/` 包 + 图谱快照）与产物二（部署后接口资产）→ ZIP/tar.gz 含代码/构建脚本/部署配置（1h 签 URL，2GB 分批）+ 自包含 HTML/PNG/SVG/PDF/XMind/JSON Canvas；部署后项目经 A4 调 spec2agent 产出 SDK/OpenAPI/SKILL.md/MCP JSON |
 | [ ] | **TC-17** | `C13-C16` | `03-..` & `04-..` | `sandbox-simulation-engine`, `gap-detection-action-loop`, `quality-traceability-judge`, `security-rbac-mcp-guardrails` | 联合验证：`C13` 确定性引擎精确计算影响传播与因子；`C14` 缺口→自动建 `Action` 待办→注入 prompt→状态回写；`C15` Trajectory 与因果决策链双视图可查推理依据与访问对象；`C16` 无权对象在检索层即剔除 |
 | [ ] | **TC-18** | `C17` | `01-foundation-ontology-vdfs-and-tags` | `ontology-vdfs-data-layer` | 节点升级本体对象并注入非法字段/基数 → 实时 Schema 校验拦截非法状态；`ContentIdentity` 双层哈希保证文件移位/改名后对象 ↔ 文本/代码 KAG 双向互索引可回溯不断链 |
 | [ ] | **TC-19** | `C18-C19` | `01-..` & `02-..` | `ontology-vdfs-data-layer`, `semantic-hybrid-search` | 外部 RAG 检索回溯图谱高亮（无关联明确提示不做空高亮）；三合一检索 + Domain Mapping 概念域聚合 + KAG 概念对齐（搜「支付」命中「结算」）+ `type:/rel:` 对象查询 & NL2Ontology + 强制来源引用链 + `chunkType` 路由 |

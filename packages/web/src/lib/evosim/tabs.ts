@@ -6,7 +6,7 @@ export function isWorkspaceTab(value: unknown): value is WorkspaceTab {
   if (!value || typeof value !== "object") return false;
   const tab = value as Partial<WorkspaceTab>;
   return (
-    typeof tab.id === "string" &&
+    typeof tab.id === "string" && tab.id.trim().length > 0 &&
     typeof tab.title === "string" &&
     typeof tab.pinned === "boolean" &&
     typeof tab.query === "string" &&
@@ -15,16 +15,23 @@ export function isWorkspaceTab(value: unknown): value is WorkspaceTab {
   );
 }
 
+function normalizeSession(items: unknown, activeId: unknown) {
+  if (!Array.isArray(items)) return null;
+  const seen = new Set<string>();
+  const tabs = items.filter(isWorkspaceTab).filter(tab => {
+    if (seen.has(tab.id)) return false;
+    seen.add(tab.id);
+    return true;
+  });
+  const active = tabs.find(tab => tab.id === activeId) ?? tabs[0];
+  return active ? { tabs, activeTabId: active.id } : null;
+}
+
 export function readTabSession(raw: string | null): { tabs: WorkspaceTab[]; activeTabId: string } | null {
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as { tabs?: unknown; activeTabId?: unknown };
-    if (!Array.isArray(parsed.tabs)) return null;
-    const tabs = parsed.tabs.filter(isWorkspaceTab);
-    if (tabs.length === 0) return null;
-    const active = tabs.find((tab) => tab.id === parsed.activeTabId) ?? tabs[0];
-    if (!active) return null;
-    return { tabs, activeTabId: active.id };
+    return normalizeSession(parsed?.tabs, parsed?.activeTabId);
   } catch {
     return null;
   }
@@ -41,12 +48,7 @@ export function readServerSession(body: unknown): { tabs: WorkspaceTab[]; active
   const root = body as { ok?: unknown; session?: unknown };
   if (root.ok !== true || !root.session || typeof root.session !== "object") return null;
   const session = root.session as { tabs?: unknown; activeTab?: unknown };
-  if (!Array.isArray(session.tabs)) return null;
-  const tabs = session.tabs.filter(isWorkspaceTab);
-  if (tabs.length === 0) return null;
-  const active = tabs.find((tab) => tab.id === session.activeTab) ?? tabs[0];
-  if (!active) return null;
-  return { tabs, activeTabId: active.id };
+  return normalizeSession(session.tabs, session.activeTab);
 }
 
 export function reorderTabs(tabs: WorkspaceTab[], fromId: string, toId: string) {

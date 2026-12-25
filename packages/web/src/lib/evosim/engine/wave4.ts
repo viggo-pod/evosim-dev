@@ -181,24 +181,6 @@ export function findGaps(objects: OntologyObject[]): Gap[] {
   return gaps;
 }
 
-function hasCycle(steps: WorkflowStep[]) {
-  const byId = new Map(steps.map((step) => [step.id, step]));
-  const state = new Map<string, "new" | "open" | "done">();
-  const visit = (id: string): boolean => {
-    const mark = state.get(id) ?? "new";
-    if (mark === "open") return true;
-    if (mark === "done") return false;
-    state.set(id, "open");
-    const step = byId.get(id);
-    for (const need of step?.needs ?? []) {
-      if (visit(need)) return true;
-    }
-    state.set(id, "done");
-    return false;
-  };
-  return steps.some((step) => visit(step.id));
-}
-
 export function compileWorkflow(steps: WorkflowStep[]): { ok: true; order: string[] } | { ok: false; error: string } {
   const ids = new Set(steps.map((step) => step.id));
   for (const step of steps) {
@@ -206,7 +188,9 @@ export function compileWorkflow(steps: WorkflowStep[]): { ok: true; order: strin
       if (!ids.has(need)) return { ok: false, error: `缺少依赖 ${need}` };
     }
   }
-  if (hasCycle(steps)) return { ok: false, error: "工作流存在环" };
+  if (!ids.size || ids.size !== steps.length || steps.some(step => !step.id.trim())) {
+    return { ok: false, error: "工作流步骤标识为空或重复" };
+  }
   const pending = [...steps].sort((left, right) => left.id.localeCompare(right.id));
   const order: string[] = [];
   const done = new Set<string>();
@@ -239,7 +223,7 @@ export function runUntil(run: WorkflowRun, steps: WorkflowStep[], stopAfterId: s
     if (!step || !step.needs.every((need) => status.get(need) === "done")) break;
     status.set(id, "done");
     if (stopAfterId && id === stopAfterId) {
-      interrupted = true;
+      interrupted = id !== compiled.order.at(-1);
       break;
     }
   }
@@ -276,7 +260,8 @@ function clampScore(value: number) {
 }
 
 export function qualityGate(aggregate: number, scores: number[]): JudgeVerdict {
-  if (!(aggregate >= 75) || scores.some((score) => score < 40)) return "failed";
+  if (!(aggregate >= 75 && aggregate <= 100) || !scores.length ||
+      scores.some(score => !Number.isFinite(score) || score < 40 || score > 100)) return "failed";
   if (scores.some((score) => score < 60)) return "passed_with_warnings";
   return "passed";
 }

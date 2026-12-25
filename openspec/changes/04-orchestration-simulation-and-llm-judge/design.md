@@ -13,7 +13,7 @@ Change 04 将 EvoSim 的编排、推演、缺口闭环与质量裁判收束为�
 - 复用 `tagspaces` Core `zodObjects.ts`（图片缺陷结构化抽取）与 `mind-map` `Fishbone.js`（因果鱼骨视图）/`Demonstrate.js`（步骤回放状态机）。
 
 **Non-Goals:**
-- 不实现 0→1 行业代码生成与 ApiForge CLI 调度（由 Change 05 实现）。
+- 不实现 0→1 行业代码生成与 spec2agent CLI 调度（由 Change 05 实现）。
 - 不重做鉴权与审计落盘底座（直接调用 Change 03 的 `evosim-auth` 与 `grant_audit`）。
 
 ## Architecture

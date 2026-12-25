@@ -1,5 +1,8 @@
 //! Thin HTTP shell. It listens only after the MCP bind policy allows the address.
 
+mod review;
+mod spec2agent;
+
 use std::sync::Arc;
 
 use axum::extract::{Json, Path, State};
@@ -7,8 +10,8 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Router, response::IntoResponse};
 use evosim_actions::{
-    commit_components, compile, compliance_clean, draft_component, export_archive, export_interfaces, export_memory_pack, image_script,
-    impact, load_industry, outline_to_tree, phase3, pre_goal, query_external, resolve, resign_download, run_typed, schedule_jobs,
+    commit_components, compile, compliance_clean, draft_component, export_archive, export_memory_pack, image_script,
+    impact, load_industry, outline_to_tree, phase3, pre_goal, resolve, resign_download, run_typed,
     sign_download, submit_steps, transfer_memory, tree_to_outline, Archive, EditorComponent, Fact, PreGoalInput, Step,
     StrategyContract, TypedStep, WeightedEdge,
 };
@@ -108,6 +111,7 @@ pub fn wave3_router() -> Router {
         .route("/workflow/{id}/run", post(workflow_run_id))
         .route("/mcp/challenge", post(mcp_challenge))
         .with_state(state)
+        .merge(review::router())
 }
 
 /// Evolution gates, role packs, and strategy swap. No database and no image model.
@@ -115,15 +119,13 @@ pub fn wave5_router() -> Router {
     Router::new()
         .route("/evolution/pre-goal", post(evolution_pre_goal))
         .route("/evolution/role", post(evolution_role))
-        .route("/evolution/schedule", post(evolution_schedule))
-        .route("/evolution/interfaces", post(evolution_interfaces))
+        .merge(spec2agent::router())
         .route("/evolution/memory", post(evolution_memory))
         .route("/evolution/memory-pack", post(evolution_memory_pack))
         .route("/evolution/archive", post(evolution_archive))
         .route("/evolution/download", post(evolution_download))
         .route("/evolution/outline", post(evolution_outline))
         .route("/evolution/phase3", post(evolution_phase3))
-        .route("/evolution/external", post(evolution_external))
         .route("/evolution/component", post(evolution_component))
         .route("/evolution/compliance", post(evolution_compliance))
         .route("/evolution/image-script", post(evolution_image))
@@ -137,7 +139,34 @@ pub fn listen_allowed(bind: &str, tls: bool) -> Result<(), GateError> {
 pub async fn listen(bind: &str) -> Result<(), String> {
     listen_allowed(bind, false).map_err(|error| error.reason().to_string())?;
     let listener = tokio::net::TcpListener::bind(bind).await.map_err(|error| error.to_string())?;
-    axum::serve(listener, router()).await.map_err(|error| error.to_string())
+    // 仅显式配置的本地工作台启用持久化，避免公开其余数据库写接口。
+    let app = match std::env::var_os("EVOSIM_SESSION_DB") {
+        Some(path) => {
+            let path = std::path::PathBuf::from(path);
+            let store = if path.try_exists().map_err(|error| error.to_string())? {
+                Store::open_existing(&path).await
+            } else {
+                Store::open_file(&path).await
+            }.map_err(error_text)?;
+            router().merge(session_router(store))
+        }
+        None => router(),
+    };
+    axum::serve(listener, app).await.map_err(|error| error.to_string())
+}
+
+fn session_router(store: Store) -> Router {
+    let state = AppState { store: Arc::new(tokio::sync::Mutex::new(store)) };
+    let mut routes = Router::new()
+        .route("/db/session", post(db_session))
+        .route("/db/session/load", post(db_session_load));
+    if std::env::var("EVOSIM_LOCAL_WORKFLOWS").as_deref() == Ok("1") {
+        routes = routes
+            .route("/db/run", post(db_run))
+            .route("/db/run/interrupt", post(db_interrupt))
+            .route("/db/run/resume", post(db_resume));
+    }
+    routes.with_state(state)
 }
 
 async fn health() -> Json<Value> {
@@ -240,7 +269,10 @@ async fn db_commit(State(state): State<AppState>, Json(body): Json<Value>) -> im
         return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "未知操作档"}))).into_response();
     };
     let mut store = state.store.lock().await;
-    match store.commit_authorized(id, revision, grant, op, confirmed, 0).await {
+    let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    match store.commit_authorized(id, revision, grant, op, confirmed, now.as_millis() as i64).await {
         Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
         Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": error_text(error)}))).into_response(),
     }
@@ -249,7 +281,7 @@ async fn db_commit(State(state): State<AppState>, Json(body): Json<Value>) -> im
 async fn db_run(State(state): State<AppState>, Json(body): Json<Value>) -> impl IntoResponse {
     let key = body.get("key").and_then(Value::as_str).unwrap_or("");
     let digest = body.get("digest").and_then(Value::as_str).unwrap_or("");
-    let Some(steps) = body.get("steps").and_then(Value::as_array).map(parse_steps) else {
+    let Some(steps) = body.get("steps").and_then(Value::as_array).and_then(|items| parse_steps(items)) else {
         return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "工作流没有步骤"}))).into_response();
     };
     if key.is_empty() || digest.is_empty() || steps.is_empty() {
@@ -421,19 +453,17 @@ async fn db_close_gap(State(state): State<AppState>, Json(body): Json<Value>) ->
     }
 }
 
-fn parse_steps(values: &Vec<Value>) -> Vec<Step> {
-    values
-        .iter()
-        .filter_map(|value| {
-            let id = value.get("id").and_then(Value::as_str)?;
-            let needs = value
-                .get("needs")
-                .and_then(Value::as_array)
-                .map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect())
-                .unwrap_or_default();
-            Some(Step { id: id.to_string(), needs })
-        })
-        .collect()
+fn parse_steps(values: &[Value]) -> Option<Vec<Step>> {
+    values.iter().map(|value| {
+        let id = value.get("id")?.as_str()?.to_owned();
+        let needs = match value.get("needs") {
+            None => Vec::new(),
+            Some(items) => items.as_array()?.iter()
+                .map(|item| item.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()?,
+        };
+        Some(Step { id, needs })
+    }).collect()
 }
 
 fn parse_op(value: &str) -> Option<OpAuth> {
@@ -478,28 +508,6 @@ fn text_field(body: &Value, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
-fn ontology_edges(body: &Value) -> Vec<(String, String, String)> {
-    body.get("relations")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    let values = item.as_array()?;
-                    if values.len() < 3 {
-                        return None;
-                    }
-                    Some((
-                        values[0].as_str()?.to_string(),
-                        values[1].as_str()?.to_string(),
-                        values[2].as_str()?.to_string(),
-                    ))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 async fn ontology_upgrade(Json(body): Json<Value>) -> impl IntoResponse {
     let raw = body.get("json").and_then(Value::as_str).unwrap_or("");
     match upgrade_node_index(raw) {
@@ -515,7 +523,14 @@ async fn ontology_upgrade(Json(body): Json<Value>) -> impl IntoResponse {
 async fn ontology_validate(Json(body): Json<Value>) -> impl IntoResponse {
     let object = ontology_object(&body);
     let registry = SchemaRegistry::standard();
-    match validate(&registry, &object, &ontology_edges(&body)) {
+    let edges: Vec<(String, String, String)> = match body.get("relations") {
+        None => Vec::new(),
+        Some(values) => match serde_json::from_value(values.clone()) {
+            Ok(edges) => edges,
+            Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({"ok":false,"reason":"关系必须为三元组"}))).into_response(),
+        },
+    };
+    match validate(&registry, &object, &edges) {
         Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
         Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
     }
@@ -705,10 +720,7 @@ async fn search_file_change(Json(body): Json<Value>) -> impl IntoResponse {
             path: change.get("path").and_then(Value::as_str).unwrap_or("").to_string(),
         },
     );
-    let docs = docs
-        .iter()
-        .map(|doc| json!({"id": doc.id, "title": doc.title, "path": doc.path}))
-        .collect::<Vec<_>>();
+    let docs = docs.iter().map(doc_json).collect::<Vec<_>>();
     (StatusCode::OK, Json(json!({"ok": true, "mode": "incremental", "docs": docs}))).into_response()
 }
 
@@ -752,7 +764,7 @@ async fn search_sync(Json(body): Json<Value>) -> impl IntoResponse {
     if let Err(reason) = apply_index_edits(&mut docs, &edits) {
         return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response();
     }
-    let docs = docs.iter().map(|doc| json!({"id": doc.id, "title": doc.title, "text": doc.text, "path": doc.path})).collect::<Vec<_>>();
+    let docs = docs.iter().map(doc_json).collect::<Vec<_>>();
     (
         StatusCode::OK,
         Json(json!({"ok": true, "mode": "incremental", "store": "memory", "watcher": null, "changes": listed, "docs": docs})),
@@ -790,26 +802,15 @@ async fn mcp_challenge(headers: HeaderMap) -> impl IntoResponse {
     }
 }
 
-fn typed_steps(body: &Value) -> Vec<TypedStep> {
-    body.get("steps")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    Some(TypedStep {
-                        id: item.get("id").and_then(Value::as_str)?.to_string(),
-                        kind: item.get("kind").and_then(Value::as_str)?.to_string(),
-                        needs: item
-                            .get("needs")
-                            .and_then(Value::as_array)
-                            .map(|needs| needs.iter().filter_map(|need| need.as_str().map(str::to_string)).collect())
-                            .unwrap_or_default(),
-                    })
-                })
-                .collect()
+fn typed_steps(body: &Value) -> Option<Vec<TypedStep>> {
+    let items = body.get("steps")?.as_array()?;
+    parse_steps(items)?.into_iter().zip(items).map(|(step, item)| {
+        Some(TypedStep {
+            id: step.id,
+            kind: item.get("kind")?.as_str()?.to_owned(),
+            needs: step.needs,
         })
-        .unwrap_or_default()
+    }).collect()
 }
 
 async fn workflow_run(Json(body): Json<Value>) -> impl IntoResponse {
@@ -824,7 +825,9 @@ async fn workflow_run_id(Path(id): Path<String>, Json(body): Json<Value>) -> imp
 }
 
 fn workflow_response(workflow_id: Option<&str>, body: &Value) -> axum::response::Response {
-    let steps = typed_steps(body);
+    let Some(steps) = typed_steps(body) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "工作流步骤不合法"}))).into_response();
+    };
     let roots = body
         .get("roots")
         .and_then(Value::as_array)
@@ -863,12 +866,15 @@ fn workflow_response(workflow_id: Option<&str>, body: &Value) -> axum::response:
     }
 }
 
+// 任何维度缺失或类型错误时整组评分无效，两个质量门共用同一规则。
+fn dimensions_from(body: &Value) -> Vec<i64> {
+    body["dimensions"].as_array()
+        .and_then(|items| items.iter().map(Value::as_i64).collect::<Option<Vec<_>>>())
+        .unwrap_or_default()
+}
+
 async fn evolution_pre_goal(Json(body): Json<Value>) -> impl IntoResponse {
-    let dimensions = body
-        .get("dimensions")
-        .and_then(Value::as_array)
-        .map(|items| items.iter().filter_map(|item| item.as_i64()).collect())
-        .unwrap_or_default();
+    let dimensions = dimensions_from(&body);
     let (ok, failed) = pre_goal(&PreGoalInput {
         front_matter: body.get("frontMatter").and_then(Value::as_bool).unwrap_or(false),
         headings: body.get("headings").and_then(Value::as_bool).unwrap_or(false),
@@ -876,7 +882,7 @@ async fn evolution_pre_goal(Json(body): Json<Value>) -> impl IntoResponse {
         relations: body.get("relations").and_then(Value::as_bool).unwrap_or(false),
         aggregate: body.get("aggregate").and_then(Value::as_i64).unwrap_or(0),
         dimensions,
-        pending_merges: body.get("pendingMerges").and_then(Value::as_u64).unwrap_or(0),
+        pending_merges: body.get("pendingMerges").and_then(Value::as_u64).unwrap_or(u64::MAX),
         result_writable: body.get("resultWritable").and_then(Value::as_bool).unwrap_or(false),
     });
     (StatusCode::OK, Json(json!({"ok": ok, "failed": failed}))).into_response()
@@ -888,42 +894,11 @@ async fn evolution_role(Json(body): Json<Value>) -> impl IntoResponse {
     match load_industry(industry, workspace) {
         Ok(pack) => (
             StatusCode::OK,
-            Json(json!({"ok": true, "industry": pack.industry, "skills": pack.skills, "rules": pack.rules, "tags": pack.tags})),
+            Json(json!({"ok": true, "industry": pack.industry, "workspaceId": pack.workspace_id, "readOnly": true, "skills": pack.skills, "rules": pack.rules, "tags": pack.tags})),
         )
             .into_response(),
         Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
     }
-}
-
-async fn evolution_schedule(Json(body): Json<Value>) -> impl IntoResponse {
-    let commands = body
-        .get("commands")
-        .and_then(Value::as_array)
-        .map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect::<Vec<_>>())
-        .unwrap_or_default();
-    match schedule_jobs(&commands) {
-        Ok(jobs) => {
-            let callbacks = jobs.into_iter().map(|(command, at)| json!({"command": command, "status": "done", "at": at})).collect::<Vec<_>>();
-            (StatusCode::OK, Json(json!({"ok": true, "serial": true, "callbacks": callbacks}))).into_response()
-        }
-        Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
-    }
-}
-
-async fn evolution_interfaces(Json(body): Json<Value>) -> impl IntoResponse {
-    let kind = body.get("kind").and_then(Value::as_str).unwrap_or("");
-    let running = body.get("running").and_then(Value::as_bool).unwrap_or(false);
-    let fail_at = body.get("failAt").and_then(Value::as_str);
-    let report = export_interfaces(kind, running, fail_at);
-    (StatusCode::OK, Json(json!({
-        "scheduled": report.scheduled,
-        "ok": report.ok,
-        "kept": report.kept,
-        "failedStep": report.failed_step,
-        "reason": report.reason,
-        "retries": report.retries,
-    })))
-    .into_response()
 }
 
 async fn evolution_memory(Json(body): Json<Value>) -> impl IntoResponse {
@@ -946,24 +921,7 @@ async fn evolution_memory(Json(body): Json<Value>) -> impl IntoResponse {
         .unwrap_or_default();
     let borrowed = records.iter().map(|(score, text, access)| (*score, *text, *access)).collect::<Vec<_>>();
     let lines = transfer_memory(&borrowed, role);
-    let facts = body
-        .get("facts")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    Some(Fact {
-                        id: item.get("id").and_then(Value::as_str)?.to_string(),
-                        value: item.get("value").and_then(Value::as_str)?.to_string(),
-                        valid_from: item.get("validFrom").and_then(Value::as_str)?.to_string(),
-                        valid_to: item.get("validTo").and_then(Value::as_str).map(str::to_string),
-                        access: item.get("access").and_then(Value::as_str).unwrap_or("team").to_string(),
-                    })
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let facts = visible_facts(&body, role);
     let at = body.get("at").and_then(Value::as_str).unwrap_or("");
     let id = body.get("id").and_then(Value::as_str).unwrap_or("");
     let value = evosim_actions::fact_at(&facts, id, at).map(|fact| fact.value.clone());
@@ -1025,8 +983,8 @@ async fn evolution_download(Json(body): Json<Value>) -> impl IntoResponse {
     }
 }
 
-async fn evolution_memory_pack(Json(body): Json<Value>) -> impl IntoResponse {
-    let facts = body
+fn visible_facts(body: &Value, role: &str) -> Vec<Fact> {
+    body
         .get("facts")
         .and_then(Value::as_array)
         .map(|items| {
@@ -1041,9 +999,15 @@ async fn evolution_memory_pack(Json(body): Json<Value>) -> impl IntoResponse {
                         access: item.get("access").and_then(Value::as_str).unwrap_or("team").to_string(),
                     })
                 })
+                .filter(|item| evosim_actions::memory_visible(role, &item.access))
                 .collect::<Vec<_>>()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+async fn evolution_memory_pack(Json(body): Json<Value>) -> impl IntoResponse {
+    let role = body["role"].as_str().unwrap_or("guest");
+    let facts = visible_facts(&body, role);
     match export_memory_pack(&facts) {
         Ok(pack) => (
             StatusCode::OK,
@@ -1107,46 +1071,24 @@ fn outline_from(value: &Value) -> Option<evosim_actions::OutlineNode> {
 }
 
 async fn evolution_phase3(Json(body): Json<Value>) -> impl IntoResponse {
-    let dimensions = body
-        .get("dimensions")
-        .and_then(Value::as_array)
-        .map(|items| items.iter().filter_map(Value::as_i64).collect::<Vec<_>>())
-        .unwrap_or_default();
+    let dimensions = dimensions_from(&body);
     let (ok, failures, result) = phase3(
         body.get("aggregate").and_then(Value::as_i64).unwrap_or(0),
         &dimensions,
-        body.get("pendingMerges").and_then(Value::as_u64).unwrap_or(0),
+        body.get("pendingMerges").and_then(Value::as_u64).unwrap_or(u64::MAX),
         body.get("confirmed").and_then(Value::as_bool).unwrap_or(false),
     );
     (StatusCode::OK, Json(json!({"ok": ok, "failures": failures, "result": result}))).into_response()
 }
 
-async fn evolution_external(Json(body): Json<Value>) -> impl IntoResponse {
-    let query = body.get("query").and_then(Value::as_str).unwrap_or("");
-    let reachable = body.get("reachable").and_then(Value::as_bool).unwrap_or(false);
-    let quota = body.get("embeddingQuota").and_then(Value::as_i64).unwrap_or(0);
-    match query_external(reachable, quota, query) {
-        Ok(answer) => (
-            StatusCode::OK,
-            Json(json!({
-                "ok": answer.ok,
-                "error": answer.error,
-                "mode": answer.mode,
-                "remote": answer.remote,
-                "citation": answer.citation,
-            })),
-        )
-            .into_response(),
-        Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
-    }
-}
-
 async fn evolution_component(Json(body): Json<Value>) -> impl IntoResponse {
-    let mut list = body
-        .get("list")
-        .and_then(Value::as_array)
-        .map(|items| items.iter().filter_map(component_from).collect::<Vec<_>>())
-        .unwrap_or_default();
+    let mut list = match body.get("list") {
+        None => Vec::new(),
+        Some(value) => match value.as_array().and_then(|items| items.iter().map(component_from).collect::<Option<Vec<_>>>()) {
+            Some(items) => items,
+            None => return (StatusCode::BAD_REQUEST, Json(json!({"ok":false,"reason":"组件列表不合法"}))).into_response(),
+        },
+    };
     if body.get("commit").and_then(Value::as_bool).unwrap_or(false) {
         return match commit_components(&list) {
             Ok(()) => (StatusCode::OK, Json(json!({"ok": true, "committed": true, "list": components_json(&list)}))).into_response(),
@@ -1229,8 +1171,9 @@ async fn guard_turn(State(state): State<GuardState>, Json(body): Json<Value>) ->
 }
 
 async fn auth_fence(Json(body): Json<Value>) -> impl IntoResponse {
-    let current = body.get("current").and_then(Value::as_u64).unwrap_or(0);
-    let grant = body.get("grant").and_then(Value::as_u64).unwrap_or(0);
+    let (Some(current), Some(grant)) = (body["current"].as_u64(), body["grant"].as_u64()) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok":false,"reason":"授权版本缺失"}))).into_response();
+    };
     match Epoch::new(current).fence(grant) {
         Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
         Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
@@ -1290,18 +1233,45 @@ async fn action_submit(Json(body): Json<Value>) -> impl IntoResponse {
     (StatusCode::OK, Json(json!({"ok": true, "steps": steps}))).into_response()
 }
 
+fn doc_json(doc: &Doc) -> Value {
+    let access = match doc.access {
+        Access::Public => "public",
+        Access::Internal => "internal",
+        Access::Secret => "secret",
+    };
+    json!({"id":doc.id,"title":doc.title,"text":doc.text,"path":doc.path,
+        "access":access,"type":doc.type_name,"tags":doc.tags,"status":doc.status,
+        "domain":doc.domain,"revision":doc.revision})
+}
+
 fn doc_from(value: &Value) -> Option<Doc> {
+    // 兼容不带元数据的本地示例。显式密级无效或超出可见范围时拒绝纳入工作集。
+    let access = match value.get("governance") {
+        Some(meta) => Some(meta.get("accessLevel")?),
+        None => value.get("accessLevel").or_else(|| value.get("access")),
+    };
+    let access = match access {
+        None => Access::Internal,
+        Some(level) => match level.as_str()? {
+            "public" => Access::Public,
+            "internal" => Access::Internal,
+            _ => return None,
+        },
+    };
     Some(Doc {
         id: value.get("id").and_then(Value::as_str)?.to_string(),
         title: value.get("title").and_then(Value::as_str)?.to_string(),
         text: value.get("text").and_then(Value::as_str).unwrap_or("").to_string(),
-        type_name: "Document".into(),
-        tags: Vec::new(),
-        status: "done".into(),
+        type_name: value.get("type").or_else(|| value.get("objectType")).and_then(Value::as_str).unwrap_or("Document").into(),
+        tags: match value.get("tags") {
+            None => Vec::new(),
+            Some(tags) => serde_json::from_value(tags.clone()).ok()?,
+        },
+        status: value["status"].as_str().unwrap_or("done").into(),
         domain: value.get("domain").and_then(Value::as_str).unwrap_or("").to_string(),
-        access: Access::Internal,
+        access,
         path: value.get("path").and_then(Value::as_str).unwrap_or("").to_string(),
-        revision: 1,
+        revision: value["revision"].as_u64().unwrap_or(1),
     })
 }
 
@@ -1309,6 +1279,13 @@ fn doc_from(value: &Value) -> Option<Doc> {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn invalid_steps_are_not_silently_dropped() {
+        assert!(typed_steps(&json!({"steps":[{"id":"a","kind":"tool"},{"id":"b"}]})).is_none());
+        assert!(parse_steps(&[json!({"id":"a"}), json!({})]).is_none());
+        assert!(parse_steps(&[json!({"id":"a","needs":[42]})]).is_none());
+    }
 
     #[test]
     fn wildcard_bind_is_refused_before_a_socket_exists() {
@@ -1372,8 +1349,9 @@ mod tests {
             .replace_docs(&[("pay", "支付", "支付网关"), ("order", "订单", "订单服务")])
             .await
             .unwrap();
-        store.save_grant("guest", "guest", 1, 9).await.unwrap();
-        store.save_grant("dev", "developer", 1, 9).await.unwrap();
+        store.save_grant("expired", "developer", 1, 1).await.unwrap();
+        store.save_grant("guest", "guest", 1, i64::MAX).await.unwrap();
+        store.save_grant("dev", "developer", 1, i64::MAX).await.unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -1395,6 +1373,12 @@ mod tests {
 
         let saved = exchange(addr, &post_json("/db/file", r#"{"id":"pay","path":"gdd/pay.md","text":"pay"}"#)).await;
         assert!(saved.contains("200"), "{saved}");
+
+        let expired = exchange(
+            addr,
+            &post_json("/db/commit", r#"{"id":"pay","revision":2,"grant":"expired","op":"full"}"#),
+        ).await;
+        assert!(expired.contains("已过期"), "{expired}");
 
         let guest = exchange(
             addr,
@@ -1902,7 +1886,7 @@ mod tests {
             addr,
             &post_json(
                 "/evolution/memory-pack",
-                r#"{"facts":[{"id":"f1","value":"锁库存","validFrom":"2026-01-01"}]}"#,
+                r#"{"role":"developer","facts":[{"id":"f1","value":"锁库存","validFrom":"2026-01-01"}]}"#,
             ),
         )
         .await;
@@ -1918,8 +1902,8 @@ mod tests {
         assert!(blocked.contains("确认弹窗未通过"), "{blocked}");
         assert!(blocked.contains("\"result\":null"), "{blocked}");
 
-        let external = exchange(addr, &post_json("/evolution/external", r#"{"reachable":false,"query":"库存"}"#)).await;
-        assert!(external.contains("ApiForge 不可达，等待恢复"), "{external}");
+        let external = exchange(addr, &post_json("/evolution/external", r#"{"query":" "}"#)).await;
+        assert!(external.contains("400"), "{external}");
         assert!(external.contains("\"remote\":false"), "{external}");
 
         let dirty = format!(r#"{{"source":"{}{}"}}"#, "tagspaces", "pro/secret");

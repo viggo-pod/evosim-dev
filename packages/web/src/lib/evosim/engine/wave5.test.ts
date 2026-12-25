@@ -15,11 +15,11 @@ import {
   resignDownload,
   runStrategy,
   runWave5Acceptance,
-  scheduleJobs,
+  scheduleJob,
   sealSettings,
   streamImage,
   treeToOutline,
-  CLI_COMMANDS,
+
 } from "./wave5.ts";
 
 describe("wave 5", () => {
@@ -45,17 +45,17 @@ describe("wave 5", () => {
     assert.deepEqual(globalTags, ["用户标签"]);
   });
 
-  it("falls back to citations or an outage, and queues one container", () => {
-    const rag = queryExternalKnowledge({ reachable: true, embeddingQuota: 0, query: "结算" });
-    const down = queryExternalKnowledge({ reachable: false, embeddingQuota: 9, query: "结算" });
-    assert.equal(rag.ok && rag.mode === "bm25" && rag.hits[0]?.citations.length === 1, true);
-    assert.equal(down.ok, false);
-    assert.equal(down.hits.length, 0);
-    const jobs = scheduleJobs([...CLI_COMMANDS]);
-    assert.deepEqual(
-      jobs.callbacks.map((item) => item.at),
-      CLI_COMMANDS.map((_, index) => index + 1),
-    );
+  it("只展示适配器确认的引用与任务结果", async (t) => {
+    const signal = new AbortController().signal;
+    let body: unknown = { ok: true, remote: false, mode: "embed", hits: [] };
+    const send = t.mock.method(globalThis, "fetch", async () => Response.json(body));
+    await assert.rejects(queryExternalKnowledge("库存", signal), /引用/);
+    body = { ok: true, remote: true, mode: "bm25", hits: [{ text: "库存", citations: [] }] };
+    await assert.rejects(queryExternalKnowledge("库存", signal), /引用/);
+    body = { ok: true, callbacks: [{ command: "preview", status: "done" }] };
+    await assert.rejects(scheduleJob("parse", signal), /未确认/);
+    assert.equal(send.mock.callCount(), 3);
+    assert.equal(runWave5Acceptance().some(row => ["TC-09", "TC-14"].includes(row.id)), false);
   });
 
   it("keeps the code archive when the snapshot fails", () => {

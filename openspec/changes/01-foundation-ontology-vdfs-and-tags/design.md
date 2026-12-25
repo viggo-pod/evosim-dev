@@ -46,7 +46,7 @@ EvoSim 需要在单一开源 AGPL-3.0 底座上打通 Rust 内容身份内核（
 |  +-------------------------------+    +----------------------------------+  |
 +-----------------------------------------------------------------------------+
                                   ^
-                                  | F8 External RAG Hits (ApiForge Query API)
+                                  | F8 External RAG Hits (spec2agent Query API)
                                   +--- (citation ref + concept alignment)
 ```
 
@@ -59,7 +59,7 @@ EvoSim 需要在单一开源 AGPL-3.0 底座上打通 Rust 内容身份内核（
 3. **KAG 互索引与引用防篡改**：
    - 复用 `knovum/src-tauri/crates/spaces-knowledge/src/projection/object_types.rs:1-66`（`list_object_types`、`VALID_RELATION_KINDS`、`VALID_RELATION_STATUSES`）与 `grounding/citations/mod.rs:1-74`（`validate_live_refs`、`CurrentCitationRef`），将 `sources[]` 绑定到 `(content_identity_uuid, source_revision, chunk_id, locator)`，实现文件搬家不断链与内容篡改可检测。
 4. **C18 外部 RAG 回溯聚合**：
-   - 参考 `knovum/src-tauri/src/spaces/agent_mcp_server/query/search.rs:116-144`（`enrich_search_response(include_objects)`），对 ApiForge F8 返回的文档命中按「直接 KAG 互索引 → 概念同义词归一化二次匹配」两级回溯本体对象并写入对象回链缓存；未命中时返回显式空态标识。
+   - 参考 `knovum/src-tauri/src/spaces/agent_mcp_server/query/search.rs:116-144`（`enrich_search_response(include_objects)`），对 EvoSim F8 经 spec2agent 取得的文档命中按「直接 KAG 互索引 → 概念同义词归一化二次匹配」两级回溯本体对象并写入对象回链缓存；未命中时返回显式空态标识。
 5. **AGPL-3.0 物理隔离目录**：
    - 所有移植自 `tagspaces` Core（AGPL-3.0）的 TS 文件集中置于 `packages/web/src/vendor-agpl/tagspaces-core/`，保留原始 TagSpaces GmbH 版权头并追加 EvoSim 修改声明，同步清洗所有 `tagspaces` 品牌字样（如 `tsTagLibrary` → `evosimTagLibrary`）与全部 `Pro.*` 引用。
 

@@ -10,7 +10,7 @@
 The system SHALL delegate change impact propagation and numeric impact factor calculations to a deterministic `ImpactPropagationEngine` (direction-aware BFS, topological ordering, cycle protection, and semantic edge weight accumulation), restricting LLMs strictly to interpreting the deterministic output and generating human-readable impact reports.
 
 #### Scenario: Compute deterministic multi-hop impact set and report
-- **WHEN** a user triggers sandbox simulation starting from a single node or imported ApiForge project slice
+- **WHEN** a user triggers sandbox simulation starting from a single node or imported spec2agent project slice
 - **THEN** `ImpactPropagationEngine` SHALL compute repeatable `{ nodeIds, edgeKeys, depths, impactFactors }` strictly from typed graph data (never from canvas geometry), highlight hop-weighted intensity on canvas with pulse replay, and pass the deterministic result to the LLM for report synthesis
 
 ### Requirement: Single-Node Entry Validation and Boundary Safeguards

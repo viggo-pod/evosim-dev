@@ -59,7 +59,7 @@ The system SHALL provide a workspace-scoped `TagLibrary` separating read-only ex
 - **THEN** the system SHALL constrain the structured output schema to an enum of that list so hallucinated tags are rejected before write
 
 ### Requirement: External RAG to Ontology Graph Association
-The system SHALL automatically associate external knowledge-base hits returned by F8 (ApiForge query interface) back to relevant Ontology Objects via KAG mutual indices and synonym concept alignment, returning highlight targets and caching the document-to-object links.
+The system SHALL automatically associate external knowledge-base hits returned by F8 (spec2agent query interface) back to relevant Ontology Objects via KAG mutual indices and synonym concept alignment, returning highlight targets and caching the document-to-object links.
 
 #### Scenario: Associate external RAG document hit to ontology objects
 - **WHEN** an F8 external RAG search returns documents with source citation chains matching KAG mutual indices or aligned concepts

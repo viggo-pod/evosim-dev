@@ -14,7 +14,7 @@ Change 03 是 EvoSim 安全与可靠性核心，需要同时整合 `knovum` 的�
 
 **Non-Goals:**
 - 不实现 n8n DAG 拓扑执行逻辑本身（由 Change 04 实现，本变更仅定义 `assert_quiescent` 对其运行态表的只读检查接口）。
-- 不实现外部 RAG 存储或 ApiForge 容器管理（由 Change 05 实现）。
+- 不实现外部 RAG 存储或 spec2agent 容器管理（由 Change 05 实现）。
 
 ## Architecture
 

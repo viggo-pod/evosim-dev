@@ -2,7 +2,7 @@ export type Step = { id: string; needs: string[] };
 
 export type SubmitResult =
   | { ok: true; runId: string; reused: boolean }
-  | { ok: false; error: "摘要不一致" | "工作流存在环" };
+  | { ok: false; error: "摘要不一致" | "工作流存在环" | "缺少依赖" | "工作流步骤标识为空或重复" };
 
 export type ResumeResult =
   | { ok: true; ran: string[] }
@@ -24,31 +24,6 @@ type RunRecord = {
   order: string[];
   status: Map<string, Status>;
 };
-
-function hasCycle(steps: readonly Step[]): boolean {
-  const needsOf = new Map<string, readonly string[]>();
-  for (const step of steps) needsOf.set(step.id, step.needs);
-  const color = new Map<string, 0 | 1 | 2>();
-  for (const id of needsOf.keys()) color.set(id, 0);
-
-  const visit = (id: string): boolean => {
-    const mark = color.get(id);
-    if (mark === undefined) return false;
-    if (mark === 1) return true;
-    if (mark === 2) return false;
-    color.set(id, 1);
-    for (const need of needsOf.get(id) ?? []) {
-      if (visit(need)) return true;
-    }
-    color.set(id, 2);
-    return false;
-  };
-
-  for (const id of needsOf.keys()) {
-    if (visit(id)) return true;
-  }
-  return false;
-}
 
 function topoOrder(steps: readonly Step[]): string[] | null {
   const pending = steps.map((step) => ({ id: step.id, needs: step.needs }));
@@ -78,18 +53,23 @@ export function createRuns(): Runs {
 
   return {
     submit(input): SubmitResult {
+      const ids = new Set(input.steps.map(step => step.id));
+      if (!ids.size || ids.size !== input.steps.length || input.steps.some(step => !step.id.trim())) {
+        return { ok: false, error: "工作流步骤标识为空或重复" };
+      }
+      if (input.steps.some(step => step.needs.some(id => !ids.has(id)))) {
+        return { ok: false, error: "缺少依赖" };
+      }
+      const order = topoOrder(input.steps);
+      if (!order) return { ok: false, error: "工作流存在环" };
       const existing = byKey.get(input.key);
       if (existing) {
-        if (existing.digest === input.digest) {
+        if (existing.digest === input.digest && existing.order.length === order.length &&
+            order.every((id, index) => existing.order[index] === id)) {
           return { ok: true, runId: existing.runId, reused: true };
         }
         return { ok: false, error: "摘要不一致" };
       }
-
-      const steps = input.steps.map((step) => ({ id: step.id, needs: [...step.needs] }));
-      if (hasCycle(steps)) return { ok: false, error: "工作流存在环" };
-      const order = topoOrder(steps);
-      if (!order) return { ok: false, error: "工作流存在环" };
 
       const status = new Map<string, Status>();
       for (const id of order) status.set(id, "pending");
@@ -115,7 +95,7 @@ export function createRuns(): Runs {
         if (id !== undefined) run.status.set(id, "success");
       }
       const next = run.order[index + 1];
-      if (next !== undefined) run.status.set(next, "failed");
+      if (next !== undefined && run.status.get(next) !== "success") run.status.set(next, "failed");
     },
 
     resume(runId): ResumeResult {

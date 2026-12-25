@@ -134,7 +134,12 @@ export function canSee(role: Role, level: AccessLevel): boolean {
 }
 
 export function visibleObjects(objects: OntologyObject[], role: Role): OntologyObject[] {
-  return objects.filter((object) => canSee(role, objectAccess(object)));
+  const visible = objects.filter((object) => canSee(role, objectAccess(object)));
+  const ids = new Set(visible.map((object) => object.objectId));
+  return visible.map((object) => ({
+    ...object,
+    relations: object.relations.filter((edge) => ids.has(edge.targetId)),
+  }));
 }
 
 export function searchScoped(

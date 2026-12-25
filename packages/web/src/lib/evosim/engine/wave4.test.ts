@@ -58,6 +58,7 @@ describe("wave 4", () => {
 
   it("resumes a workflow without redoing finished steps", () => {
     assert.equal(compileWorkflow(ORDER_WORKFLOW).ok, true);
+    assert.equal(compileWorkflow([ORDER_WORKFLOW[0], ORDER_WORKFLOW[0]]).ok, false);
     assert.equal(
       compileWorkflow([
         { id: "a", title: "A", needs: ["b"] },
@@ -90,6 +91,9 @@ describe("wave 4", () => {
   it("rejects illegal probabilities and empty evidence", () => {
     assert.equal(qualityGate(75, [40, 40, 90]), "passed_with_warnings");
     assert.equal(qualityGate(90, [80, 80, 80]), "passed");
+    assert.equal(qualityGate(90, []), "failed");
+    assert.equal(qualityGate(90, [Number.NaN]), "failed");
+    assert.equal(qualityGate(101, [80]), "failed");
     assert.equal(qualityGate(75, [39, 90]), "failed");
     assert.equal(checkAnswers({ yes: Number.NaN, no: 0.2 }, ["yes", "no"]).ok, false);
     assert.equal(checkAnswers({ yes: 1.1, no: 0 }, ["no", "yes"]).ok, false);

@@ -59,7 +59,7 @@ EvoSim 为 **100% 开源项目**，组合发布许可证为 **AGPL-3.0**。任�
 3. **检索层 Fail-Closed 权限护栏（C16，`ADR-0004`）**：`governance.accessLevel` 与 `Space Grant` 必须在检索/MCP 入口层零缓存实时验权并下推过滤（配套 Fail-Closed 审计写入），禁止将无权访问的对象送入 LLM Prompt 后再做输出裁剪。
 4. **多 Agent 并发写保护（F5/B9，`ADR-0005`）**：所有本地文件写入强制经 `evosim-fs-guard` 收敛，受子树锁、worktree 隔离、合并队列（`merge-queue.json`）、`WriteTurn` + 乐观锁（`expect.content_hash`）+ `conflict_name` + `trash::trash` + Undo 预检与受保护路径黑名单（`.git`、`AGENTS.md`、`CLAUDE.md`、`SKILL.md`、`GEMINI.md`、`.env*`、`.cursor/rules/**`、`.github/workflows/**`）约束。
 5. **确定性计算与证据引用（C13/F4/Judge，`ADR-0007`）**：影响传播计算与数值因子由确定性引擎（`ImpactPropagationEngine`）完成，LLM 仅做解释与报告生成；推演结论与 LLM-as-Judge（T1/T2/T3）输出必须附带证据引用链。
-6. **跨 App 职责与 ReactFlow 画布边界（F8/A4/A5/F9，`ADR-0008`）**：EvoSim 不承载外部 RAG 检索存储引擎（消费 ApiForge 接口）；A5 产物二不重复实现代码扫描（通过 A4 调度 ApiForge）；ReactFlow 为唯一主画布，Free Workflow Canvas 之外的 14 种图谱布局保持只读语义切换展示，超过 `1,000` 节点自动切换 Cytoscape.js。
+6. **跨 App 职责与 ReactFlow 画布边界（F8/A4/A5/F9，`ADR-0008`）**：EvoSim 不承载外部 RAG 检索存储引擎（消费 spec2agent 接口）；A5 产物二不重复实现代码扫描（通过 A4 调度 spec2agent）；ReactFlow 为唯一主画布，Free Workflow Canvas 之外的 14 种图谱布局保持只读语义切换展示，超过 `1,000` 节点自动切换 Cytoscape.js。
 7. **本仓独立 OpenSpec 配置**：`openspec/config.yaml` 采用 `schema: spec-driven` 且不配置外部 `store:` 键，`openspec list --json` 必须解析至本仓库根目录（`source: "nearest"`）。
 
 ---

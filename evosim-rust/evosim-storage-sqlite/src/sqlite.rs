@@ -1,4 +1,5 @@
 use std::path::Path;
+#[cfg(test)]
 use std::str::FromStr;
 
 use evosim_auth::{authorize_write, OpAuth, Role, WriteDeny};
@@ -46,10 +47,7 @@ impl Store {
         if path.exists() {
             return Err(SnapshotError::Database("数据库文件已存在".to_string()));
         }
-        let text = path.to_str().ok_or_else(|| SnapshotError::Database("路径不是 UTF-8".to_string()))?;
-        let options = SqliteConnectOptions::from_str(&format!("sqlite:{text}"))
-            .map_err(db)?
-            .create_if_missing(true);
+        let options = SqliteConnectOptions::new().filename(path).create_if_missing(true);
         let mut conn = SqliteConnection::connect_with(&options).await.map_err(db)?;
         migrate(&mut conn).await?;
         let lance = open_lance(path).await?;
@@ -61,8 +59,7 @@ impl Store {
         if !path.exists() {
             return Err(SnapshotError::Database("数据库文件不存在".to_string()));
         }
-        let text = path.to_str().ok_or_else(|| SnapshotError::Database("路径不是 UTF-8".to_string()))?;
-        let options = SqliteConnectOptions::from_str(&format!("sqlite:{text}")).map_err(db)?;
+        let options = SqliteConnectOptions::new().filename(path);
         let mut conn = SqliteConnection::connect_with(&options).await.map_err(db)?;
         migrate(&mut conn).await?;
         let lance = open_lance(path).await?;
@@ -133,21 +130,41 @@ impl Store {
         grant_id: &str,
         at_ms: i64,
     ) -> Result<(), SnapshotError> {
-        if grant_id.is_empty() {
-            return Err(SnapshotError::Database("审计落盘失败，请求被拒绝。".to_string()));
+        self.commit_authorized(object_id, revision, grant_id, OpAuth::Full, true, at_ms).await
+    }
+
+    pub async fn commit_authorized(
+        &mut self,
+        object_id: &str,
+        revision: i64,
+        grant_id: &str,
+        op: OpAuth,
+        confirmed: bool,
+        at_ms: i64,
+    ) -> Result<(), SnapshotError> {
+        if grant_id.trim().is_empty() {
+            return Err(SnapshotError::Database("审计落盘失败，请求被拒绝。".into()));
         }
         let mut tx = self.conn.begin().await.map_err(db)?;
-        let known: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM grants WHERE grant_id = ?")
-            .bind(grant_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db)?;
-        let object_exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM objects WHERE object_id = ?")
+        let role: Option<String> = sqlx::query_scalar(
+            "SELECT role FROM grants WHERE grant_id = ? AND expires_at > ?",
+        )
+        .bind(grant_id)
+        .bind(at_ms)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db)?;
+        let denial = match role {
+            Some(name) => authorize_write(parse_role(&name), op, true, confirmed).err().map(deny_reason),
+            None => Some("授权不存在或已过期。"),
+        };
+        let object_exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM objects WHERE object_id = ? AND revision < ?")
             .bind(object_id)
+            .bind(revision)
             .fetch_one(&mut *tx)
             .await
             .map_err(db)?;
-        let accepted = i64::from(known == 1 && object_exists == 1);
+        let accepted = i64::from(denial.is_none() && object_exists == 1);
         sqlx::query("INSERT INTO audit_events (grant_id, action, accepted, at_ms) VALUES (?, 'commit', ?, ?)")
             .bind(grant_id)
             .bind(accepted)
@@ -165,7 +182,7 @@ impl Store {
         }
         tx.commit().await.map_err(db)?;
         if accepted == 0 {
-            return Err(SnapshotError::Database("审计落盘失败，请求被拒绝。".to_string()));
+            return Err(SnapshotError::Database(denial.unwrap_or("对象不存在或版本已过期。").into()));
         }
         Ok(())
     }
@@ -197,13 +214,19 @@ impl Store {
         digest: &str,
         order: &[String],
     ) -> Result<bool, SnapshotError> {
-        let existing: Option<(String,)> = sqlx::query_as("SELECT digest FROM workflow_runs WHERE idempotency_key = ?")
-            .bind(key)
-            .fetch_optional(&mut self.conn)
-            .await
-            .map_err(db)?;
-        if let Some((found,)) = existing {
-            return if found == digest { Ok(true) } else { Err(SnapshotError::Database("摘要不一致".to_string())) };
+        let existing: Option<(String, String)> = sqlx::query_as(
+            "SELECT run_id, digest FROM workflow_runs WHERE idempotency_key = ?",
+        )
+        .bind(key)
+        .fetch_optional(&mut self.conn)
+        .await
+        .map_err(db)?;
+        if let Some((saved_id, found)) = existing {
+            let steps = self.step_rows(&saved_id).await?;
+            if found != digest || !steps.iter().map(|(_, id, _)| id).eq(order.iter()) {
+                return Err(SnapshotError::Database("摘要不一致".into()));
+            }
+            return Ok(true);
         }
         let mut tx = self.conn.begin().await.map_err(db)?;
         sqlx::query("INSERT INTO workflow_runs (run_id, idempotency_key, digest, status) VALUES (?, ?, ?, 'pending')")
@@ -232,8 +255,11 @@ impl Store {
         };
         let steps = self.step_rows(&run_id).await?;
         let Some(index) = steps.iter().position(|(_, step_id, _)| step_id == after_id) else {
-            return Ok(());
+            return Err(SnapshotError::Database("没有这个步骤".into()));
         };
+        if steps.get(index + 1).is_some_and(|(_, _, status)| status == "success") {
+            return Ok(());
+        }
         let mut tx = self.conn.begin().await.map_err(db)?;
         for (position, _, _) in steps.iter().take(index + 1) {
             sqlx::query("UPDATE workflow_steps SET status = 'success' WHERE run_id = ? AND position = ?")
@@ -251,7 +277,8 @@ impl Store {
                 .await
                 .map_err(db)?;
         }
-        sqlx::query("UPDATE workflow_runs SET status = 'interrupted' WHERE run_id = ?")
+        sqlx::query("UPDATE workflow_runs SET status = ? WHERE run_id = ?")
+            .bind(if index + 1 == steps.len() { "success" } else { "interrupted" })
             .bind(&run_id)
             .execute(&mut *tx)
             .await
@@ -486,21 +513,22 @@ impl Store {
         if query.is_empty() {
             return Ok(Vec::new());
         }
-        if fts_query_ok(query) {
+        // 正文按字面短语匹配，标题独立检索，避免正文命中时丢失标题结果。
+        if query.chars().count() >= 3 {
+            let phrase = format!("\"{}\"", query.replace('"', "\"\""));
             let rows = sqlx::query(
-                "SELECT o.object_id, o.title
-                 FROM fts_body
+                r"SELECT object_id, title FROM objects WHERE title LIKE ? ESCAPE '\'
+                 UNION
+                 SELECT o.object_id, o.title FROM fts_body
                  JOIN objects o ON o.rowid = fts_body.rowid
-                 WHERE fts_body MATCH ?
-                 ORDER BY o.object_id",
+                 WHERE fts_body MATCH ? ORDER BY 1",
             )
-            .bind(query)
+            .bind(like_pattern(query))
+            .bind(phrase)
             .fetch_all(&mut self.conn)
             .await
             .map_err(db)?;
-            if !rows.is_empty() {
-                return rows_to_hits(rows);
-            }
+            return rows_to_hits(rows);
         }
         let pattern = like_pattern(query);
         let rows = sqlx::query(
@@ -516,46 +544,13 @@ impl Store {
         rows_to_hits(rows)
     }
 
-    pub async fn commit_authorized(
-        &mut self,
-        object_id: &str,
-        revision: i64,
-        grant_id: &str,
-        op: OpAuth,
-        confirmed: bool,
-        at_ms: i64,
-    ) -> Result<(), SnapshotError> {
-        let role_name: Option<String> = sqlx::query_scalar("SELECT role FROM grants WHERE grant_id = ?")
-            .bind(grant_id)
-            .fetch_optional(&mut self.conn)
-            .await
-            .map_err(db)?;
-        let Some(role_name) = role_name else {
-            return self.commit_revision(object_id, revision, grant_id, at_ms).await;
-        };
-        if let Err(deny) = authorize_write(parse_role(&role_name), op, true, confirmed) {
-            self.reject(grant_id, at_ms).await?;
-            return Err(SnapshotError::Database(deny_reason(deny).to_string()));
-        }
-        self.commit_revision(object_id, revision, grant_id, at_ms).await
-    }
-
-    async fn reject(&mut self, grant_id: &str, at_ms: i64) -> Result<(), SnapshotError> {
-        sqlx::query("INSERT INTO audit_events (grant_id, action, accepted, at_ms) VALUES (?, 'commit', 0, ?)")
-            .bind(grant_id)
-            .bind(at_ms)
-            .execute(&mut self.conn)
-            .await
-            .map_err(db)?;
-        Ok(())
-    }
-
     pub fn set_blockers(&mut self, active: &[&str]) {
         self.blockers = active.iter().map(|item| (*item).to_string()).collect();
     }
 
     pub async fn replace_docs(&mut self, docs: &[(&str, &str, &str)]) -> Result<(), SnapshotError> {
-        sqlx::query("DELETE FROM objects").execute(&mut self.conn).await.map_err(db)?;
+        let mut tx = self.conn.begin().await.map_err(db)?;
+        sqlx::query("DELETE FROM objects").execute(&mut *tx).await.map_err(db)?;
         let mut rows: Vec<_> = docs.to_vec();
         rows.sort_by(|left, right| left.0.cmp(right.0));
         for (index, (id, title, body)) in rows.into_iter().enumerate() {
@@ -564,25 +559,24 @@ impl Store {
                 .bind(id)
                 .bind(title)
                 .bind(body)
-                .execute(&mut self.conn)
+                .execute(&mut *tx)
                 .await
                 .map_err(db)?;
         }
-        rebuild_fts(&mut self.conn).await
+        rebuild_fts(&mut tx).await?;
+        tx.commit().await.map_err(db)
     }
 
     pub async fn snapshot_to(&mut self, dest: &Path) -> Result<(), SnapshotError> {
         let active: Vec<&str> = self.blockers.iter().map(String::as_str).collect();
         assert_quiescent(&active)?;
+        reject_symlink_database(dest)?;
         if dest.exists() {
             return Err(SnapshotError::Database("快照文件已存在".to_string()));
         }
         let path = dest.to_str().ok_or_else(|| SnapshotError::Database("路径不是 UTF-8".to_string()))?;
-        if path.contains('\'') {
-            return Err(SnapshotError::Database("路径含有非法引号".to_string()));
-        }
-        let statement = format!("VACUUM INTO '{path}'");
-        sqlx::query(sqlx::AssertSqlSafe(statement))
+        sqlx::query("VACUUM INTO ?")
+            .bind(path)
             .execute(&mut self.conn)
             .await
             .map_err(db)?;
@@ -936,8 +930,8 @@ async fn rebuild_fts(conn: &mut SqliteConnection) -> Result<(), SnapshotError> {
 }
 
 pub async fn check_snapshot(path: &Path) -> Result<(), SnapshotError> {
-    let text = path.to_str().ok_or_else(|| SnapshotError::Database("路径不是 UTF-8".to_string()))?;
-    let options = SqliteConnectOptions::from_str(&format!("sqlite:{text}")).map_err(db)?;
+    reject_symlink_database(path)?;
+    let options = SqliteConnectOptions::new().filename(path);
     let mut conn = SqliteConnection::connect_with(&options).await.map_err(db)?;
     let integrity: String = sqlx::query_scalar("PRAGMA integrity_check")
         .fetch_one(&mut conn)
@@ -977,10 +971,6 @@ fn reject_symlink_database(path: &Path) -> Result<(), SnapshotError> {
         return Err(SnapshotError::Database("拒绝符号链接数据库".into()));
     }
     Ok(())
-}
-
-fn fts_query_ok(query: &str) -> bool {
-    query.chars().count() >= 3 && !query.chars().any(|ch| matches!(ch, '"' | '\'' | '*' | ':' | '-' | '(' | ')'))
 }
 
 fn like_pattern(query: &str) -> String {
@@ -1068,7 +1058,7 @@ mod tests {
             .replace_docs(&[("pay", "支付", "支付网关"), ("order", "订单", "订单服务")])
             .await
             .unwrap();
-        let path = dest("snap");
+        let path = dest("snap's");
         store.snapshot_to(&path).await.unwrap();
         check_snapshot(&path).await.unwrap();
         let _ = std::fs::remove_file(&path);
@@ -1236,6 +1226,25 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(revision, 4);
+        assert!(store.commit_revision("pay", 3, "dev", 4).await.is_err());
+        assert!(store.commit_revision("pay", 5, "guest", 4).await.is_err());
+        assert!(store.commit_revision("pay", 5, "dev", 9).await.is_err());
+        let rejected: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM audit_events WHERE accepted = 0")
+            .fetch_one(&mut store.conn).await.unwrap();
+        assert_eq!(rejected, 5);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn failed_replacement_preserves_title_and_body_matches() {
+        let path = dest("100%25");
+        let mut store = Store::open_file(&path).await.unwrap();
+        assert!(path.exists());
+        store.replace_docs(&[("a", "C++", "aaa"), ("b", "bbb", "C++ OR")]).await.unwrap();
+        assert!(store.replace_docs(&[("x", "", ""), ("x", "", "")]).await.is_err());
+        let hits = store.search_text("C++").await.unwrap();
+        assert_eq!(hits.iter().map(|hit| hit.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(store.search_text("C++ OR").await.unwrap().len(), 1);
         let _ = std::fs::remove_file(&path);
     }
 
@@ -1267,8 +1276,12 @@ mod tests {
             store.save_compiled_run("run:other", "pay", "zzz", &order).await.unwrap_err(),
             SnapshotError::Database("摘要不一致".into())
         );
+        assert!(store.save_compiled_run("run:pay", "pay", "abc", &order[1..]).await.is_err());
+        assert!(store.interrupt_run("pay", "missing").await.is_err());
         store.interrupt_run("pay", "a").await.unwrap();
         assert_eq!(store.resume_run("pay").await.unwrap(), vec!["b".to_string(), "c".to_string()]);
+        store.interrupt_run("pay", "a").await.unwrap();
+        assert!(store.resume_run("pay").await.unwrap().is_empty());
         assert_eq!(
             store.resume_run("missing").await.unwrap_err(),
             SnapshotError::Database("没有这个运行".into())

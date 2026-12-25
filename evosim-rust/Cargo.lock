@@ -1980,10 +1980,12 @@ dependencies = [
  "evosim-canvas-exchange",
  "evosim-fs-guard",
  "evosim-grounding",
+ "evosim-judge",
  "evosim-mcp-gateway",
  "evosim-ontology",
  "evosim-search",
  "evosim-storage-sqlite",
+ "serde",
  "serde_json",
  "tokio",
 ]

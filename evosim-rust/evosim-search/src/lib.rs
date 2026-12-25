@@ -154,7 +154,6 @@ pub fn search(docs: &[Doc], query: &SearchQuery) -> SearchResult {
     let page = query.page.max(1);
     let page_size = query.page_size.max(1);
     let (filters, text) = parse_filters(&query.text);
-    let translated = translate_question(&query.text, docs);
     let channel = route(&query.text);
     let vector_ready = query.vector && query.query_vector.is_some() && !query.doc_vectors.is_empty();
     let status = if vector_ready { SearchStatus::Ok } else { SearchStatus::Degraded };
@@ -166,12 +165,13 @@ pub fn search(docs: &[Doc], query: &SearchQuery) -> SearchResult {
     candidates.sort_by(|left, right| left.id.cmp(&right.id));
     candidates.dedup_by(|left, right| left.id == right.id);
 
+    let translated = translate_question(&query.text, &candidates);
     let mut rankings: Vec<Vec<String>> = Vec::new();
     let lexical = rank_lexical(&candidates, &text);
     if !lexical.is_empty() {
         rankings.push(lexical);
     }
-    if !filters.is_empty() {
+    if text.is_empty() && !filters.is_empty() {
         let mut ids: Vec<String> = candidates.iter().map(|doc| doc.id.clone()).collect();
         ids.sort();
         rankings.push(ids);
@@ -211,7 +211,7 @@ pub fn search(docs: &[Doc], query: &SearchQuery) -> SearchResult {
         score.then_with(|| left.cmp(right))
     });
     let total = ordered.len() as u32;
-    let start = ((page - 1) * page_size) as usize;
+    let start = (page as usize - 1).saturating_mul(page_size as usize);
     let hits = ordered
         .iter()
         .skip(start)
@@ -326,7 +326,7 @@ fn route(query: &str) -> Channel {
     Channel::Fuzzy
 }
 
-fn translate_question(query: &str, docs: &[Doc]) -> Option<String> {
+fn translate_question(query: &str, docs: &[&Doc]) -> Option<String> {
     let trimmed = query.trim().trim_end_matches(|ch| ch == '?' || ch == '？').trim();
     let name = trimmed.strip_prefix("哪些系统依赖")?.trim();
     if name.is_empty() {
@@ -336,7 +336,7 @@ fn translate_question(query: &str, docs: &[Doc]) -> Option<String> {
         .iter()
         .find(|doc| eq_fold(&doc.title, name) || eq_fold(&doc.id, name))
         .map(|doc| doc.id.clone())
-        .unwrap_or_else(|| if name == "战斗系统" { "sys-battle".to_string() } else { name.to_string() });
+        .unwrap_or_else(|| name.to_string());
     Some(format!("rel:depends-on←({id})"))
 }
 
@@ -790,6 +790,22 @@ mod tests {
         let result = search(&[battle, other], &query);
         assert_eq!(result.channel, Channel::Fuzzy);
         assert_eq!(result.hits.iter().map(|hit| hit.id.as_str()).collect::<Vec<_>>(), vec!["sys-battle"]);
+    }
+
+    #[test]
+    fn translation_and_filtering_respect_visibility_and_query_text() {
+        let docs = [
+            doc("hidden-id", "保密系统", "game", Access::Secret, "private.md"),
+            doc("a", "库存服务", "game", Access::Internal, "a.md"),
+        ];
+        let result = search(&docs, &SearchQuery::new("哪些系统依赖保密系统？"));
+        assert!(!result.translated.unwrap().contains("hidden-id"));
+        let mut query = SearchQuery::new("type:System");
+        assert_eq!(search(&docs, &query).total, 1);
+        query.text = "支付网关 type:System".into();
+        assert_eq!(search(&docs, &query).total, 0);
+        query.page = u32::MAX;
+        assert!(search(&docs, &query).hits.is_empty());
     }
 
     #[test]

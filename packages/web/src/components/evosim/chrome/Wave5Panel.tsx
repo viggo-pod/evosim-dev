@@ -1,14 +1,15 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   exportInterfaces,
   loadIndustry,
   phase3,
   queryExternalKnowledge,
   runWave5Acceptance,
-  scheduleJobs,
+  scheduleJob,
   streamImage,
   transferMemory,
   CLI_COMMANDS,
+  type ExternalHit,
   type IndustryId,
 } from "@/lib/evosim/engine/wave5";
 import { useEvosim } from "@/lib/evosim/store";
@@ -69,30 +70,10 @@ export function Wave5Panel() {
           className="h-9 rounded-lg border border-border px-3 text-sm"
           onClick={() => {
             const ready = phase3({ aggregate: 88, dimensions: [80, 86, 90], pendingMerges: 0, confirmed: true });
-            setNote(ready.ok ? `已生成 ${ready.result}` : ready.failures.join("、"));
+            setNote(ready.ok ? `质量门通过，预期输出 ${ready.result}（未写入）` : ready.failures.join("、"));
           }}
         >
           {t(locale, "genResult")}
-        </button>
-        <button
-          type="button"
-          className="h-9 rounded-lg border border-border px-3 text-sm"
-          onClick={() => {
-            const rag = queryExternalKnowledge({ reachable: true, embeddingQuota: 0, query: "库存预占" });
-            setNote(rag.ok ? `外部检索走 ${rag.mode}，引用 ${rag.hits[0]?.citations[0] ?? ""}` : rag.error);
-          }}
-        >
-          {t(locale, "external")}
-        </button>
-        <button
-          type="button"
-          className="h-9 rounded-lg border border-border px-3 text-sm"
-          onClick={() => {
-            const jobs = scheduleJobs([...CLI_COMMANDS]);
-            setNote(`队列 ${jobs.callbacks.length} 个任务，最后完成于 ${jobs.callbacks.at(-1)?.at ?? 0}`);
-          }}
-        >
-          {t(locale, "queue")}
         </button>
         <button
           type="button"
@@ -115,10 +96,9 @@ export function Wave5Panel() {
           className="h-9 rounded-lg border border-border px-3 text-sm"
           onClick={() => {
             const image = streamImage({ nodeId: "order-service", tag: "flat", reference: true });
-            const blocked = exportInterfaces({ kind: "document", running: false, failAt: null });
             setNote(
               image.ok
-                ? `${image.events.at(-1)}，附件仍是草稿。${blocked.scheduled ? "" : blocked.reason}`
+                ? `${image.events.at(-1)}，仅生成脚本，未生成图片。`
                 : image.reason,
             );
           }}
@@ -132,12 +112,13 @@ export function Wave5Panel() {
             const next = runWave5Acceptance();
             setRows(next);
             const passed = next.filter((row) => row.pass).length;
-            setNote(`Wave 5 验收 ${passed}/${next.length}。`);
+            setNote(`Wave 5 本地检查 ${passed}/${next.length}。外部检索和任务调度需单独联调。`);
           }}
         >
           {t(locale, "runWave5")}
         </button>
       </div>
+      <ExternalTools />
       {rows.length > 0 ? (
         <ul className="mt-3 flex flex-col gap-1 text-sm">
           {rows.map((row) => (
@@ -147,6 +128,76 @@ export function Wave5Panel() {
           ))}
         </ul>
       ) : null}
+    </section>
+  );
+}
+
+function ExternalTools() {
+  const locale = useEvosim(state => state.locale);
+  const [query, setQuery] = useState("");
+  const [command, setCommand] = useState<typeof CLI_COMMANDS[number]>("parse");
+  const [hits, setHits] = useState<ExternalHit[]>([]);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
+
+  async function submit(kind: "external" | "schedule" | "interfaces") {
+    if (active.current) return;
+    const controller = new AbortController();
+    active.current = controller;
+    setHits([]);
+    setBusy(true);
+    setMessage("正在等待 spec2agent…");
+    try {
+      if (kind === "external") {
+        const result = await queryExternalKnowledge(query.trim(), controller.signal);
+        setHits(result.hits);
+        setMessage(`${result.mode.toUpperCase()} · ${result.hits.length} 条结果`);
+      } else if (kind === "interfaces") {
+        setMessage(await exportInterfaces(controller.signal));
+      } else {
+        await scheduleJob(command, controller.signal);
+        setMessage(`${command} · 已完成`);
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        setMessage(error instanceof Error && error.message.startsWith("spec2agent")
+          ? error.message : "spec2agent 连接失败，请检查本地服务");
+      }
+    } finally {
+      active.current = null;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="mt-3 border-t border-border pt-3 text-sm" aria-label="spec2agent">
+      <div className="flex flex-wrap items-center gap-2">
+        <strong>spec2agent</strong>
+        <form className="flex gap-2" onSubmit={event => { event.preventDefault(); if (query.trim()) void submit("external"); }}>
+          <input className="h-9 rounded-lg border border-border px-2" aria-label="spec2agent 查询"
+            placeholder="输入知识库问题" value={query} disabled={busy} onChange={event => setQuery(event.target.value)} />
+          <button className="rounded-lg bg-primary px-3 text-white disabled:opacity-50" disabled={busy || !query.trim()}>
+            {t(locale, "external")}
+          </button>
+        </form>
+        <select className="h-9 rounded-lg border border-border px-2" aria-label="spec2agent 任务" disabled={busy}
+          value={command} onChange={event => setCommand(event.target.value as typeof command)}>
+          {CLI_COMMANDS.map(task => <option key={task}>{task}</option>)}
+        </select>
+        <button type="button" className="h-9 rounded-lg border border-border px-3" disabled={busy}
+          onClick={() => void submit("schedule")}>{t(locale, "queue")}</button>
+        <button type="button" className="h-9 rounded-lg border border-border px-3" disabled={busy}
+          onClick={() => void submit("interfaces")}>{locale === "zh" ? "导出接口资产" : "Export interfaces"}</button>
+      </div>
+      <p role="status" className="mt-2">{message}</p>
+      {hits.map((hit, i) => (
+        <article key={i} className="mt-2 break-words">
+          <p>{hit.text}</p>
+          {hit.citations.map((source, j) => <p key={j} className="text-xs text-muted">{source}</p>)}
+        </article>
+      ))}
     </section>
   );
 }

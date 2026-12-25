@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { create } from "zustand";
 import {
   acceptTags,
@@ -49,7 +50,9 @@ function diagnose(objects: OntologyObject[]): Diagnostic[] {
 
 const initialObjects = recompute(ORDER_OBJECTS);
 
-const savedTabs = readTabSession(typeof sessionStorage === "undefined" ? null : sessionStorage.getItem("evosim.tabs"));
+const windowId = typeof location === "undefined" ? null : readWindowId(location.search);
+const storageKey = windowId ? `evosim.tabs.${windowId}` : "evosim.tabs";
+const savedTabs = readTabSession(typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(storageKey));
 
 function detachedTab(): WorkspaceTab | null {
   if (typeof location === "undefined" || typeof localStorage === "undefined") return null;
@@ -65,7 +68,7 @@ function detachedTab(): WorkspaceTab | null {
   }
 }
 
-const popped = detachedTab();
+const popped = savedTabs ? null : detachedTab();
 const initialTabs: WorkspaceTab[] = popped
   ? [popped]
   : (savedTabs?.tabs ?? [{ id: "tab-order", title: "订单履约", pinned: true, layout: "hierarchy", query: "" }]);
@@ -198,8 +201,10 @@ function viewFor(objects: OntologyObject[], tags: Record<string, string[]>, quer
   return { hits, highlightedIds: highlightThrough(highlightHops, 0), highlightHops, highlightStep: 0 };
 }
 
+let restoredTabs: WorkspaceTab[] | undefined;
+
 export const useEvosim = create<State>((set, get) => {
-  if (typeof fetch === "function") {
+  if (!windowId && !savedTabs && typeof fetch === "function") {
     try {
       void fetch("/db/session/load", {
         method: "POST",
@@ -209,10 +214,12 @@ export const useEvosim = create<State>((set, get) => {
         .then((response) => response.json())
         .then((body: unknown) => {
           const session = readServerSession(body);
-          if (!session) return;
+          // 用户已编辑、切换标签或打开深链接时，迟到的服务器响应不得覆盖当前状态。
+          if (!session || get().tabs !== initialTabs || get().activeTabId !== initialActive) return;
           const active = session.tabs.find((tab) => tab.id === session.activeTabId) ?? session.tabs[0];
           if (!active) return;
           const state = get();
+          restoredTabs = session.tabs;
           set({
             tabs: session.tabs,
             activeTabId: session.activeTabId,
@@ -264,7 +271,11 @@ export const useEvosim = create<State>((set, get) => {
   impactIds: [],
   themeMode: readTheme(),
   locale: readLocale(),
-  select: (id) => set({ selectedId: id }),
+  select: (id) => {
+    if (id === null || visibleObjects(get().objects, get().role).some((item) => item.objectId === id)) {
+      set({ selectedId: id });
+    }
+  },
   setLayout: (layout) =>
     set((state) => ({
       layout,
@@ -293,12 +304,9 @@ export const useEvosim = create<State>((set, get) => {
       set((state) => ({ paletteOpen: false, searchFocusNonce: state.searchFocusNonce + 1 }));
       return;
     }
-    if (id === "goto-combat") {
-      set({ selectedId: "sys-combat", paletteOpen: false });
-      return;
-    }
-    if (id === "goto-pay") {
-      set({ selectedId: "mod-pay", paletteOpen: false });
+    if (id === "goto-order" || id === "goto-pay") {
+      get().select(id === "goto-order" ? "order-service" : "pay-gateway");
+      set({ paletteOpen: false });
       return;
     }
     if (id === "export-owl") {
@@ -494,14 +502,15 @@ export const useEvosim = create<State>((set, get) => {
   },
   runChecks: () => set({ acceptance: runAcceptance(), notice: "验收已跑完，看右侧清单。" }),
   checkOwl: () => {
-    const xml = exportOwl(get().objects);
+    const visible = visibleObjects(get().objects, get().role);
+    const xml = exportOwl(visible);
     const back = importOwl(xml);
     if (!back.ok) {
       set({ owlText: xml, notice: `OWL 导入失败：${back.error}` });
       return;
     }
     const ids = new Set(back.ids);
-    const missing = get().objects.filter((object) => !ids.has(object.objectId));
+    const missing = visible.filter((object) => !ids.has(object.objectId));
     set({
       owlText: xml,
       notice:
@@ -531,7 +540,7 @@ export const useEvosim = create<State>((set, get) => {
       set({ notice: result.error });
       return;
     }
-    const known = new Set(get().objects.map((object) => object.objectId));
+    const known = new Set(visibleObjects(get().objects, get().role).map((object) => object.objectId));
     const matched = result.ids.filter((id) => known.has(id));
     set({
       notice: `Canvas 校验通过，${matched.length}/${result.ids.length} 个节点能对上当前图。`,
@@ -539,10 +548,13 @@ export const useEvosim = create<State>((set, get) => {
   },
   openTab: () =>
     set((state) => {
-      const id = `tab-${state.tabs.length + 1}`;
+      const id = `tab-${crypto.randomUUID()}`;
+      const prefix = state.locale === "en" ? "View" : "视图";
+      let number = state.tabs.length + 1;
+      while (state.tabs.some(item => item.title === `${prefix} ${number}`)) number++;
       const tab: WorkspaceTab = {
         id,
-        title: state.locale === "en" ? `View ${state.tabs.length + 1}` : `视图 ${state.tabs.length + 1}`,
+        title: `${prefix} ${number}`,
         pinned: false,
         layout: state.layout,
         query: state.query,
@@ -578,7 +590,10 @@ export const useEvosim = create<State>((set, get) => {
       localStorage.setItem(windowHandoffKey(moved.detached.id), JSON.stringify(moved.detached));
     }
     if (typeof window !== "undefined") {
-      window.open(search, `evosim-${moved.detached.id}`, "popup,width=960,height=720");
+      if (!window.open(search, `evosim-${moved.detached.id}`, "popup,width=960,height=720")) {
+        set({ notice: "浏览器拦截了新窗口，标签已保留。" });
+        return;
+      }
     }
     const active = state.activeTabId === id ? moved.remaining[moved.remaining.length - 1] : moved.remaining.find((tab) => tab.id === state.activeTabId);
     if (!active) return;
@@ -612,6 +627,7 @@ export const useEvosim = create<State>((set, get) => {
     const visibleIds = new Set(visible.map((object) => object.objectId));
     set({
       role,
+      owlText: "",
       selectedId: state.selectedId && visibleIds.has(state.selectedId) ? state.selectedId : null,
       ...viewFor(state.objects, state.tags, state.query, role),
       notice: `${ROLE_LABEL[role]}可见 ${visible.length}/${state.objects.length}。检索在打分前按密级过滤。`,
@@ -793,25 +809,48 @@ export const useEvosim = create<State>((set, get) => {
   };
 });
 
+export function useVisibleObjects() {
+  const objects = useEvosim((state) => state.objects);
+  const role = useEvosim((state) => state.role);
+  return useMemo(() => visibleObjects(objects, role), [objects, role]);
+}
+
+// 同一窗口只发送最新待保存状态，避免旧请求后到覆盖新标签。
+let pending: string | undefined;
+let saving = false;
+async function flushTabs() {
+  if (saving) return;
+  saving = true;
+  while (pending) {
+    const body = pending;
+    pending = undefined;
+    try {
+      await fetch("/db/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+        signal: AbortSignal.timeout(5000),
+      });
+    } catch {
+      // 离线时仍可从当前窗口恢复。
+    }
+  }
+  saving = false;
+}
+
 function persistTabs(tabs: WorkspaceTab[], activeTabId: string) {
   if (typeof sessionStorage !== "undefined") {
-    sessionStorage.setItem("evosim.tabs", JSON.stringify({ tabs, activeTabId }));
+    sessionStorage.setItem(storageKey, JSON.stringify({ tabs, activeTabId }));
   }
-  if (typeof fetch !== "function") return;
-  try {
-    void fetch("/db/session", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(sessionRequest(tabs, activeTabId)),
-    }).catch(() => {});
-  } catch {
-    // Ignore a missing or throwing fetch. sessionStorage already has the tabs.
-  }
+  if (windowId || tabs === restoredTabs || typeof fetch !== "function") return;
+  pending = JSON.stringify(sessionRequest(tabs, activeTabId));
+  void flushTabs();
 }
 
 useEvosim.subscribe((state, previous) => {
   if (state.tabs === previous.tabs && state.activeTabId === previous.activeTabId) return;
   persistTabs(state.tabs, state.activeTabId);
+  restoredTabs = undefined;
 });
 
 export function layoutEditable(layout: LayoutId) {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useEvosim } from "@/lib/evosim/store";
+import { useEvosim, useVisibleObjects } from "@/lib/evosim/store";
 import { t } from "@/lib/evosim/i18n";
 import { toCanvas } from "@/lib/evosim/engine/canvasExchange";
 import { snapshotReceipts } from "@/lib/evosim/engine/formats";
@@ -16,7 +16,7 @@ const GROUPS = [
 function PalettePanel() {
   const togglePalette = useEvosim((state) => state.togglePalette);
   const runCommand = useEvosim((state) => state.runCommand);
-  const objects = useEvosim((state) => state.objects);
+  const objects = useVisibleObjects();
   const select = useEvosim((state) => state.select);
   const toggleWave4 = useEvosim((state) => state.toggleWave4);
   const toggleWave5 = useEvosim((state) => state.toggleWave5);
@@ -162,7 +162,7 @@ function PalettePanel() {
               </ul>
             </section>
           ) : null}
-          {matched.length === 0 ? <p className="text-muted">没有命中</p> : null}
+          {matched.length === 0 && nodes.length === 0 ? <p className="text-muted">没有命中</p> : null}
           {GROUPS.map((group) => {
             const commands = matched.filter((command) => command.group === group.id);
             if (commands.length === 0) return null;

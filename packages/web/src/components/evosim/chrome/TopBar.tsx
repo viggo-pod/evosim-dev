@@ -20,7 +20,7 @@ export function TopBar() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat) return;
+      if (event.repeat || event.isComposing || isTypingTarget(event.target)) return;
       const api = useEvosim.getState();
       const key = event.key.toLowerCase();
       if ((event.metaKey || event.ctrlKey) && (key === "k" || key === "p")) {
@@ -29,7 +29,6 @@ export function TopBar() {
         return;
       }
       if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isTypingTarget(event.target)) return;
       event.preventDefault();
       api.togglePalette();
     };

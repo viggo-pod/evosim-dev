@@ -3,10 +3,10 @@
 mod evolution;
 mod strategy;
 pub use evolution::{
-    commit_components, compliance_clean, draft_component, export_archive, export_interfaces, export_memory_pack, fact_at,
-    image_script, load_industry, outline_to_tree, phase3, pre_goal, query_external, resign_download, schedule_jobs, sign_download,
-    transfer_memory, tree_to_outline, validate_component, Archive, ArchiveExport, DownloadStamp, EditorComponent, ExternalAnswer, Fact,
-    InterfaceExport, MemoryPack, OutlineNode, PreGoalInput, RolePack,
+    check_interface_project, INTERFACE_FORMATS, commit_components, compliance_clean, draft_component, export_archive, export_memory_pack, fact_at,
+    image_script, load_industry, outline_to_tree, phase3, pre_goal, resign_download, schedule_jobs, sign_download,
+    memory_visible, transfer_memory, tree_to_outline, validate_component, Archive, ArchiveExport, DownloadStamp, EditorComponent, Fact,
+    MemoryPack, OutlineNode, PreGoalInput, RolePack,
 };
 pub use strategy::{
     resolve, AgentStrategy, CodeStep, ConfirmEach, FreeLayout, HierarchyLayout, LayoutStrategy, LexicalOrder,
@@ -29,7 +29,6 @@ enum Status {
 }
 
 struct RunRecord {
-    key: String,
     digest: String,
     order: Vec<String>,
     status: HashMap<String, Status>,
@@ -52,22 +51,22 @@ impl Runs {
     }
 
     pub fn submit(&mut self, key: &str, digest: &str, steps: &[Step]) -> Result<Submitted, &'static str> {
+        let order = compile(steps)?;
         if let Some(run_id) = self.by_key.get(key) {
             let existing = &self.by_id[run_id];
-            return if existing.digest == digest {
+            return if existing.digest == digest && existing.order == order {
                 Ok(Submitted { run_id: run_id.clone(), reused: true })
             } else {
                 Err("摘要不一致")
             };
         }
-        let order = compile(steps)?;
         let mut status = HashMap::new();
         for id in &order {
             status.insert(id.clone(), Status::Pending);
         }
         let run_id = format!("run:{key}");
         self.by_key.insert(key.to_string(), run_id.clone());
-        self.by_id.insert(run_id.clone(), RunRecord { key: key.to_string(), digest: digest.to_string(), order, status });
+        self.by_id.insert(run_id.clone(), RunRecord { digest: digest.to_string(), order, status });
         Ok(Submitted { run_id, reused: false })
     }
 
@@ -78,7 +77,9 @@ impl Runs {
             run.status.insert(id.clone(), Status::Success);
         }
         if let Some(next) = run.order.get(index + 1) {
-            run.status.insert(next.clone(), Status::Failed);
+            if run.status.get(next) != Some(&Status::Success) {
+                run.status.insert(next.clone(), Status::Failed);
+            }
         }
     }
 
@@ -115,8 +116,8 @@ pub fn compile(steps: &[Step]) -> Result<Vec<String>, &'static str> {
             }
         }
     }
-    if has_cycle(steps) {
-        return Err("工作流存在环");
+    if steps.is_empty() || ids.len() != steps.len() || ids.iter().any(|id| id.trim().is_empty()) {
+        return Err("工作流步骤标识为空或重复");
     }
     let mut pending: Vec<&Step> = steps.iter().collect();
     pending.sort_by(|left, right| left.id.cmp(&right.id));
@@ -131,29 +132,6 @@ pub fn compile(steps: &[Step]) -> Result<Vec<String>, &'static str> {
         order.push(step.id.clone());
     }
     Ok(order)
-}
-
-fn has_cycle(steps: &[Step]) -> bool {
-    let mut color = vec![0u8; steps.len()];
-    fn visit(index: usize, steps: &[Step], color: &mut [u8]) -> bool {
-        if color[index] == 1 {
-            return true;
-        }
-        if color[index] == 2 {
-            return false;
-        }
-        color[index] = 1;
-        for need in &steps[index].needs {
-            if let Some(next) = steps.iter().position(|step| step.id == *need) {
-                if visit(next, steps, color) {
-                    return true;
-                }
-            }
-        }
-        color[index] = 2;
-        false
-    }
-    (0..steps.len()).any(|index| visit(index, steps, &mut color))
 }
 
 pub const STEP_KINDS: [&str; 5] = ["llm", "retrieve", "tool", "condition", "code"];
@@ -503,6 +481,10 @@ mod tests {
 
         runs.interrupt(&first.run_id, "a");
         assert_eq!(runs.resume(&first.run_id).unwrap(), vec!["b".to_string(), "c".to_string()]);
+        runs.interrupt(&first.run_id, "a");
+        assert!(runs.resume(&first.run_id).unwrap().is_empty());
+        assert!(runs.submit("pay", "abc", &[step("x", &[])]).is_err());
+        assert!(compile(&[step("a", &[]), step("a", &[])]).is_err());
         assert!(runs.resume("missing-run").is_err());
     }
 

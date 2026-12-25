@@ -1,20 +1,22 @@
 # Design: 05-evolution-roles-bridge-plugins-and-memory
 
+外部集成目标为 [spec2agent](https://github.com/my-viggo-pod/spec2agent)。复用策略为 Design Reference，不复制源码。上游提交、许可及原生命令映射为 TBD。任务标识与套接字消息遵循 [EvoSim 侧协议](../../../docs/spec2agent.md)。
+
 ## Context
 
-Change 05 在前 4 个变更的底座之上补齐 EvoSim 3.x 演化/桥接导出生态、4.x 编辑器创造模式与 5.x 插件/记忆/画布生图扩展。本设计严格遵守两大边界：（1）跨 App 职责不越界（EvoSim 不承载外部 RAG 引擎，不重复实现 ApiForge 代码端点扫描）；（2）AGPL-3.0 合规与零 `tagspacespro/` 污染（包括对外网络服务的 AGPL-3.0 §13 Corresponding Source 披露机制）。
+Change 05 在前 4 个变更的底座之上补齐 EvoSim 3.x 演化/桥接导出生态、4.x 编辑器创造模式与 5.x 插件/记忆/画布生图扩展。本设计严格遵守两大边界：（1）跨 App 职责不越界（EvoSim 不承载外部 RAG 引擎，不重复实现 spec2agent 代码端点扫描）；（2）AGPL-3.0 合规与零 `tagspacespro/` 污染（包括对外网络服务的 AGPL-3.0 §13 Corresponding Source 披露机制）。
 
 ## Goals / Non-Goals
 
 **Goals:**
 - 复用 `mind-map` `parse/{markdownTo,toMarkdown,toTxt,xmind}.js` 与 `Export*.js` 实现零 DOM 依赖的文档纲要 ↔ 图谱转换及多格式快照导出。
 - 复用 `tagspaces` Core `export-import-utils.ts` + `export-import-validators.ts` + `secure-crypto.ts` 实现 `.tsec` 加密配置信封，替换全部 `tagspaces` 商标前缀为 `evosim-*`。
-- 落地 A4 ApiForge 调度器（Unix Socket / gRPC 单容器单任务排队）与 A5 双类导出（产物一代码+快照独立降级；产物二经 A4 编排产出项目接口资产）。
+- 落地 A4 spec2agent 调度器（Unix Socket / gRPC 单容器单任务排队）与 A5 双类导出（产物一代码+快照独立降级；产物二经 A4 编排产出项目接口资产）。
 - 落地 B10 编辑器创造模式与 C1 三类插件 + 2.x 四项策略接口扩展验证，结合 `knovum` 编译期 JSON Schema 校验与 `tagspaces` Core `PerspectiveBoundary`（`ErrorBoundary`）沙箱隔离。
 - 落地 C3 双层记忆中枢消费者接入（TencentDB Agent Memory + Graphiti）与 C4 画布 AI 生图（OpenPencil 改写移植，接入 B11 多模型凭据与 B8/B9 草稿落盘）。
 
 **Non-Goals:**
-- 不在 EvoSim 内自建向量外部知识库或替代 ApiForge CLI。
+- 不在 EvoSim 内自建向量外部知识库或替代 spec2agent CLI。
 - 不实现任何商业闭源插件或 `tagspacespro/` 视角/对话框。
 
 ## Architecture
@@ -33,7 +35,7 @@ Change 05 在前 4 个变更的底座之上补齐 EvoSim 3.x 演化/桥接导出
 |               v                                       v                       |
 |  +-------------------------+    +------------------------------------------+  |
 |  | A4/A5/F8 Bridge & Export|    | C3 Memory Hub & C4 Canvas AI Image       |  |
-|  | - F8 -> ApiForge Query  |    | - Consumer -> TencentDB Agent Memory     |  |
+|  | - F8 -> spec2agent Query  |    | - Consumer -> TencentDB Agent Memory     |  |
 |  | - A4 -> UnixSock / gRPC |    | - Consumer -> Graphiti Bi-Temporal Graph |  |
 |  |   Single-Container Queue|    | - C4 OpenPencil Port -> SSE Canvas Stream|  |
 |  | - A5-1: result/ + HTML/ |    |   + Style Guide Zod + Slot Enrich + Vec  |  |
@@ -44,7 +46,7 @@ Change 05 在前 4 个变更的底座之上补齐 EvoSim 3.x 演化/桥接导出
                 | Unix Socket (local) / gRPC + mTLS (cluster)
                 v
 +-------------------------------------------------------------------------------+
-|     External Peer Services: ApiForge Container | TencentDB Memory | Graphiti  |
+|     External Peer Services: spec2agent Container | TencentDB Memory | Graphiti  |
 +-------------------------------------------------------------------------------+
 ```
 
@@ -52,7 +54,7 @@ Change 05 在前 4 个变更的底座之上补齐 EvoSim 3.x 演化/桥接导出
 
 1. **多格式导出与加密信封四仓协同（A5）**：
    - 产物一拆分为三条互相独立不牵连的导出管线：① `result/` 代码包（异步压缩 + 2 GB 上限 + 缓存清单 + 1h 签发 URL）；② 图谱可视化与互通快照（自包含 HTML + `knovum` `canvas_exchange/export::publish` 原子 `.canvas` + `mind-map` `Export.js`/`ExportPDF.js`/`ExportXMind.js`/`xmind.js`/`toMarkdown.js` + spec SHA-256 交付收据）；③ 工作区加密配置信封（`tagspaces` Core `export-import-utils.ts` + `export-import-validators.ts` + `secure-crypto.ts` `.tsec`，清洗 `NON_IMPORTABLE_SETTINGS_KEYS` 并改名为 `evosim-settings-export`）。
-   - 产物二严格前置校验（软件/系统项目 + Docker 容器运行中），经 A4 调度 ApiForge F2/F4 写入共享数据卷 `/data/output/`，失败重试 1 次并保留已生成格式的部分产出。
+   - 产物二严格前置校验（软件/系统项目 + Docker 容器运行中），经 A4 调度 spec2agent 写入共享数据卷 `/data/output/`，失败重试 1 次并保留已生成格式的部分产出。
 2. **B10 组件沙箱与 C1 策略自证**：
    - 参考 `knovum/src-tauri/src/spaces/actions/mod.rs:220-258` 的 `LazyLock` 编译 `jsonschema::Validator` 校验 `editor-components.yaml`；参考 `mind-map/simple-mind-map/index.js:68-147` 双阶段插件生命周期（`preload` / `beforePluginDestroy`）与 `tagspaces` Core `src/renderer/components/RenderPerspective.tsx:186-250` 的 `React.lazy` + `ErrorBoundary` 隔离单组件崩溃；所有布局插件产出须遵守 `archify #2` 统一 `data-node-*`/`data-edge-*` 契约，保证 NodePopup/F3 高亮不耦合布局实现。
 3. **C3 记忆中枢消费者边界**：

@@ -65,3 +65,17 @@ describe("workflow run idempotency and resume", () => {
     assert.deepEqual(runs.resume("run:loop"), { ok: false, error: "没有这个运行" });
   });
 });
+
+it("拒绝重复步骤、缺失依赖和不一致的重放，已完成步骤不回退", () => {
+  const runs = createRuns();
+  const submit = (steps: Step[]) => runs.submit({ key: "one", digest: "d", steps });
+  const a = { id: "a", needs: [] };
+  const b = { id: "b", needs: ["a"] };
+  assert.equal(submit([a, a]).ok, false);
+  assert.deepEqual(submit([b]), { ok: false, error: "缺少依赖" });
+  assert.equal(submit([a, b]).ok, true);
+  assert.equal(submit([a]).ok, false);
+  runs.resume("run:one");
+  runs.interrupt("run:one", "a");
+  assert.deepEqual(runs.resume("run:one"), { ok: true, ran: [] });
+});

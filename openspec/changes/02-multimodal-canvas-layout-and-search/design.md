@@ -14,7 +14,7 @@ EvoSim 需要同时支持 15 种图谱语义布局（1k+ 节点切换 Cytoscape.
 - 移植 `mind-map` `KeyCommand.js` 实现 ⌘K 命令面板与终端/表单快捷键零冲突。
 
 **Non-Goals:**
-- 不实现外部 RAG 存储（由 ApiForge F3 提供）。
+- 不实现外部 RAG 存储（由 spec2agent 提供）。
 - 不实现草稿态编辑撤销栈（B8/B9 在 Change 03 中结合 `Command.js` 与 `backup.rs` 一并落地）。
 - 不在前端用 SimpleMindMap 替代 ReactFlow 主画布。
 

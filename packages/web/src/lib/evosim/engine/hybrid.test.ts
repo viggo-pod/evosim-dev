@@ -80,3 +80,11 @@ describe("hybrid search", () => {
     assert.equal(recallEmbedding("q", 60 * 60 * 1000), null);
   });
 });
+
+it("权限过滤先于自然语言解析与去重", () => {
+  const hidden = doc({ id: "hidden-id", title: "保密系统", access: "secret" });
+  const result = searchHybrid([hidden], "哪些系统依赖保密系统？");
+  assert.equal(result.translated?.includes("hidden-id"), false);
+  const allowed = doc({ id: hidden.id, title: "公共目录" });
+  assert.equal(searchHybrid([hidden, allowed], "公共目录").hits[0]?.title, "公共目录");
+});

@@ -24,12 +24,6 @@ export type ExternalHit = {
   citations: string[];
 };
 
-export type ScheduleCallback = {
-  command: string;
-  status: "done";
-  at: number;
-};
-
 export type Archive = {
   id: string;
   bytes: number;
@@ -223,29 +217,37 @@ export function loadIndustry(industry: IndustryId, workspaceId: string, globalTa
   };
 }
 
-export function queryExternalKnowledge(input: { reachable: boolean; embeddingQuota: number; query: string }) {
-  if (!input.reachable) {
-    return { ok: false as const, error: "ApiForge 不可达，等待恢复", hits: [] as ExternalHit[] };
-  }
-  const mode = input.embeddingQuota > 0 ? "embed" : "bm25";
-  return {
-    ok: true as const,
-    mode,
-    hits: [
-      {
-        text: input.query,
-        citations: [`apiforge://kb/${encodeURIComponent(input.query)}#1`],
-      },
-    ],
-  };
+async function requestBridge(path: "external" | "schedule" | "interfaces", body: object, signal: AbortSignal) {
+  const response = await fetch(`/evolution/${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  const data = await response.json();
+  if (!response.ok || (path !== "interfaces" && data?.ok !== true)) throw new Error(data?.error || "spec2agent 任务未完成");
+  return data;
 }
 
-export function scheduleJobs(commands: string[]) {
-  const callbacks: ScheduleCallback[] = [];
-  commands.forEach((command, index) => {
-    callbacks.push({ command, status: "done", at: index + 1 });
-  });
-  return { container: "apiforge-1", serial: true, callbacks };
+export async function queryExternalKnowledge(query: string, signal: AbortSignal): Promise<{
+  mode: "bm25" | "embed"; hits: ExternalHit[];
+}> {
+  const reply = await requestBridge("external", { query }, signal);
+  if (reply.remote !== true || !["bm25", "embed"].includes(reply.mode) || !Array.isArray(reply.hits) ||
+      !reply.hits.every((hit: ExternalHit) => typeof hit?.text === "string" && hit.text.trim() &&
+        Array.isArray(hit.citations) && hit.citations.length > 0 &&
+        hit.citations.every(item => typeof item === "string" && item.trim()))) {
+    throw new Error("spec2agent 响应缺少有效引用");
+  }
+  return reply;
+}
+
+export async function scheduleJob(command: typeof CLI_COMMANDS[number], signal: AbortSignal) {
+  const reply = await requestBridge("schedule", { commands: [command] }, signal);
+  const callback = reply.callbacks?.[0];
+  if (callback?.command !== command || callback?.status !== "done") {
+    throw new Error("spec2agent 未确认任务完成");
+  }
 }
 
 export function exportCodeArchive(input: { snapshotOk: boolean; bytes: number; previous?: Archive | null }) {
@@ -326,18 +328,17 @@ export async function openSettings(bytes: Uint8Array, password: string) {
   return JSON.parse(new TextDecoder().decode(plain)) as Record<string, unknown>;
 }
 
-export function exportInterfaces(input: { kind: "software" | "document"; running: boolean; failAt?: string | null }) {
-  if (input.kind !== "software") return { scheduled: false as const, reason: "只有软件项目能导出接口资产" };
-  if (!input.running) return { scheduled: false as const, reason: "容器未运行" };
-  const steps = ["sdk", "openapi", "SKILL.md", "mcp"];
-  const kept: string[] = [];
-  for (const step of steps) {
-    if (input.failAt === step) {
-      return { scheduled: true as const, ok: false as const, kept, failedStep: step, retries: 1 };
-    }
-    kept.push(step);
+export async function exportInterfaces(signal: AbortSignal) {
+  const reply = await requestBridge("interfaces", { kind: "software" }, signal);
+  if (typeof reply.ok !== "boolean" || !Array.isArray(reply.kept) ||
+      !reply.kept.every((asset: unknown) => typeof asset === "string")) {
+    throw new Error("spec2agent 未返回导出清单");
   }
-  return { scheduled: true as const, ok: true as const, kept, failedStep: null, retries: 0 };
+  const assets = reply.kept.join("、");
+  if (!reply.ok) {
+    return [reply.reason || "导出失败", reply.failedStep, assets && `已保留 ${assets}`].filter(Boolean).join(" · ");
+  }
+  return assets ? `已导出 ${assets}` : "项目没有接口";
 }
 
 export function transferMemory(
@@ -448,17 +449,12 @@ export function complianceClean(source: string) {
 }
 
 export function runWave5Acceptance(): AcceptanceRow[] {
-  const rag = queryExternalKnowledge({ reachable: true, embeddingQuota: 0, query: "库存预占" });
-  const down = queryExternalKnowledge({ reachable: false, embeddingQuota: 0, query: "库存预占" });
   const blocked = phase3({ aggregate: 60, dimensions: [30, 80, 80], pendingMerges: 1, confirmed: false });
   const passed = phase3({ aggregate: 88, dimensions: [80, 80, 90], pendingMerges: 0, confirmed: true });
   const globalTags = ["用户标签"];
   const role = loadIndustry("manufacturing", "ws-order", globalTags);
-  const jobs = scheduleJobs([...CLI_COMMANDS]);
   const archive = exportCodeArchive({ snapshotOk: false, bytes: 1200, previous: null });
   const again = archive.ok ? resignDownload(archive.archive, 3_600_000) : null;
-  const iface = exportInterfaces({ kind: "document", running: false, failAt: null });
-  const partial = exportInterfaces({ kind: "software", running: true, failAt: "openapi" });
   const memory = transferMemory(
     [
       { score: 40, text: "先扣款再锁库存", access: "team" },
@@ -491,11 +487,6 @@ export function runWave5Acceptance(): AcceptanceRow[] {
 
   return [
     {
-      id: "TC-09",
-      pass: rag.ok && rag.mode === "bm25" && rag.hits[0]?.citations.length === 1 && !down.ok && down.hits.length === 0,
-      detail: rag.ok && !down.ok ? "无额度走 BM25，接口中断不编造结果" : "外部检索不符合",
-    },
-    {
       id: "TC-11",
       pass: !blocked.ok && blocked.failures.length >= 3 && passed.ok && passed.result === "result/order-service.ts",
       detail: !blocked.ok ? "低质量和未确认不能生成代码" : "质量门没有拦住",
@@ -506,22 +497,13 @@ export function runWave5Acceptance(): AcceptanceRow[] {
       detail: role.tags[0]?.readOnly ? "行业角色和只读标签已装入工作区" : "标签包可写或污染了全局",
     },
     {
-      id: "TC-14",
-      pass: jobs.callbacks.length === CLI_COMMANDS.length && jobs.callbacks.every((item, index) => item.at === index + 1),
-      detail: jobs.serial ? "单容器按队列串行回调" : "任务没有排队",
-    },
-    {
-      id: "TC-15",
+      id: "本地归档检查",
       pass:
         archive.ok &&
         archive.snapshotOk === false &&
         again?.archiveId === archive.archive.id &&
-        again.rearchived === false &&
-        iface.scheduled === false &&
-        partial.scheduled &&
-        partial.ok === false &&
-        partial.kept.includes("sdk"),
-      detail: archive.ok ? "代码包独立于快照，接口失败保留已写出的资产" : "导出没有分开",
+        again.rearchived === false,
+      detail: archive.ok ? "快照失败时保留归档元数据" : "导出没有分开",
     },
     {
       id: "TC-20",

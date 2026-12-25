@@ -22,7 +22,9 @@ pub struct PreGoalInput {
 }
 
 pub fn pre_goal(input: &PreGoalInput) -> (bool, Vec<&'static str>) {
-    let gate_ok = input.aggregate >= 75 && input.dimensions.iter().all(|score| *score >= 40);
+    let gate_ok = (75..=100).contains(&input.aggregate)
+        && !input.dimensions.is_empty()
+        && input.dimensions.iter().all(|score| (40..=100).contains(score));
     let checks = [
         (input.front_matter, "校验前言"),
         (input.headings, "校验标题层级"),
@@ -58,7 +60,11 @@ pub fn load_industry(industry: &str, workspace_id: &str) -> Result<RolePack, &'s
 }
 
 pub fn schedule_jobs(commands: &[String]) -> Result<Vec<(String, u64)>, &'static str> {
-    if commands.iter().any(|command| command.trim().is_empty()) {
+    // 仅允许 EvoSim 任务标识。适配器负责映射至上游，不接受任意命令行。
+    const TASKS: [&str; 7] = [
+        "parse", "read-code", "preview", "gen-eval --with-mock", "export-rag", "package", "export-project",
+    ];
+    if commands.is_empty() || commands.len() > TASKS.len() || commands.iter().any(|c| !TASKS.contains(&c.as_str())) {
         return Err("参数不合法");
     }
     Ok(commands
@@ -68,53 +74,16 @@ pub fn schedule_jobs(commands: &[String]) -> Result<Vec<(String, u64)>, &'static
         .collect())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct InterfaceExport {
-    pub scheduled: bool,
-    pub ok: bool,
-    pub kept: Vec<&'static str>,
-    pub failed_step: Option<&'static str>,
-    pub reason: Option<&'static str>,
-    pub retries: u8,
-}
+pub const INTERFACE_FORMATS: [&str; 4] = ["sdk", "openapi", "SKILL.md", "mcp"];
 
-pub fn export_interfaces(kind: &str, running: bool, fail_at: Option<&str>) -> InterfaceExport {
-    if kind != "software" {
-        return InterfaceExport {
-            scheduled: false,
-            ok: false,
-            kept: Vec::new(),
-            failed_step: None,
-            reason: Some("只有软件项目能导出接口资产"),
-            retries: 0,
-        };
+pub fn check_interface_project(kind: &str, running: bool) -> Result<(), &'static str> {
+    if !matches!(kind, "software" | "system") {
+        return Err("只有软件或系统项目能导出接口资产");
     }
     if !running {
-        return InterfaceExport {
-            scheduled: false,
-            ok: false,
-            kept: Vec::new(),
-            failed_step: None,
-            reason: Some("容器未运行"),
-            retries: 0,
-        };
+        return Err("容器未运行");
     }
-    let steps = ["sdk", "openapi", "SKILL.md", "mcp"];
-    let mut kept = Vec::new();
-    for step in steps {
-        if fail_at == Some(step) {
-            return InterfaceExport {
-                scheduled: true,
-                ok: false,
-                kept,
-                failed_step: Some(step),
-                reason: None,
-                retries: 1,
-            };
-        }
-        kept.push(step);
-    }
-    InterfaceExport { scheduled: true, ok: true, kept, failed_step: None, reason: None, retries: 0 }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,10 +99,18 @@ pub fn fact_at<'a>(facts: &'a [Fact], id: &str, at: &str) -> Option<&'a Fact> {
     facts.iter().find(|fact| fact.id == id && fact.valid_from.as_str() <= at && fact.valid_to.as_ref().map(|end| at < end.as_str()).unwrap_or(true))
 }
 
+pub fn memory_visible(role: &str, access: &str) -> bool {
+    match access {
+        "admin" => matches!(role, "admin" | "auditor"),
+        "team" => matches!(role, "developer" | "admin" | "member" | "designer" | "auditor"),
+        _ => false,
+    }
+}
+
 pub fn transfer_memory(records: &[(i64, &str, &str)], role: &str) -> Vec<String> {
     records
         .iter()
-        .filter(|(_, _, access)| if *access == "admin" { role == "admin" || role == "auditor" } else { role != "guest" })
+        .filter(|(_, _, access)| memory_visible(role, access))
         .filter_map(|(score, text, _)| {
             if *score < 60 {
                 Some(format!("风险：{text}"))
@@ -376,50 +353,6 @@ pub fn phase3(aggregate: i64, dimensions: &[i64], pending_merges: u64, confirmed
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExternalAnswer {
-    pub ok: bool,
-    pub error: Option<&'static str>,
-    pub mode: Option<&'static str>,
-    pub remote: bool,
-    pub citation: Option<String>,
-}
-
-/// Local citation only. `remote` stays false because this process does not call ApiForge.
-pub fn query_external(reachable: bool, embedding_quota: i64, query: &str) -> Result<ExternalAnswer, &'static str> {
-    if query.trim().is_empty() {
-        return Err("参数不合法");
-    }
-    if !reachable {
-        return Ok(ExternalAnswer {
-            ok: false,
-            error: Some("ApiForge 不可达，等待恢复"),
-            mode: None,
-            remote: false,
-            citation: None,
-        });
-    }
-    let mode = if embedding_quota > 0 { "embed" } else { "bm25" };
-    Ok(ExternalAnswer {
-        ok: true,
-        error: None,
-        mode: Some(mode),
-        remote: false,
-        citation: Some(format!("apiforge://kb/{}#1", percent_encode(query))),
-    })
-}
-
-fn percent_encode(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EditorComponent {
     pub id: String,
     pub region: String,
@@ -451,7 +384,8 @@ pub fn draft_component(list: &mut Vec<EditorComponent>, component: EditorCompone
 }
 
 pub fn commit_components(list: &[EditorComponent]) -> Result<(), &'static str> {
-    if list.iter().any(|item| validate_component(item).is_err()) {
+    let mut ids = std::collections::HashSet::new();
+    if list.iter().any(|item| !ids.insert(item.id.trim()) || validate_component(item).is_err()) {
         Err("组件不合法")
     } else {
         Ok(())
@@ -501,13 +435,13 @@ mod tests {
 
     #[test]
     fn jobs_interfaces_memory_and_image_script_stay_closed() {
-        assert_eq!(schedule_jobs(&["echo".into()]).unwrap(), vec![("echo".into(), 1)]);
+        assert_eq!(schedule_jobs(&["parse".into()]).unwrap(), vec![("parse".into(), 1)]);
+        assert!(schedule_jobs(&["echo".into()]).is_err());
+        assert!(schedule_jobs(&[]).is_err());
         assert!(schedule_jobs(&["".into()]).is_err());
-        let stopped = export_interfaces("document", true, None);
-        assert_eq!(stopped.reason, Some("只有软件项目能导出接口资产"));
-        let failed = export_interfaces("software", true, Some("openapi"));
-        assert_eq!(failed.kept, vec!["sdk"]);
-        assert_eq!(failed.retries, 1);
+        assert!(check_interface_project("document", true).is_err());
+        assert!(check_interface_project("software", false).is_err());
+        assert!(check_interface_project("system", true).is_ok());
         let facts = vec![Fact {
             id: "f1".into(),
             value: "锁库存".into(),
@@ -572,6 +506,8 @@ mod tests {
 
     #[test]
     fn phase_external_and_components_do_not_call_out() {
+        assert!(!phase3(90, &[], 0, true).0);
+        assert!(!phase3(90, &[120], 0, true).0);
         let (ok, failures, result) = phase3(60, &[30, 80], 1, false);
         assert!(!ok);
         assert!(result.is_none());
@@ -582,17 +518,6 @@ mod tests {
         assert!(ok);
         assert!(failures.is_empty());
         assert_eq!(result, Some("result/order-service.ts"));
-
-        let down = query_external(false, 0, "库存").unwrap();
-        assert!(!down.ok);
-        assert!(!down.remote);
-        assert_eq!(down.error, Some("ApiForge 不可达，等待恢复"));
-        let local = query_external(true, 0, "库存").unwrap();
-        assert!(local.ok);
-        assert!(!local.remote);
-        assert_eq!(local.mode, Some("bm25"));
-        assert!(local.citation.unwrap().starts_with("apiforge://kb/"));
-        assert!(query_external(true, 1, "  ").is_err());
 
         let mut list = Vec::new();
         assert!(draft_component(&mut list, EditorComponent { id: "  ".into(), region: "sidebar".into(), title: "栏".into() }).is_err());

@@ -136,10 +136,10 @@ export function searchHybrid(
   const vectorEnabled = opts?.vector !== false;
   const status: HybridSearchResult["status"] = opts?.vector === false ? "degraded" : "ok";
 
-  const unique = dedupe(docs);
+  const unique = dedupe(docs.filter(doc => passesScope(doc, opts?.scope)));
   const parsed = parseQuery(query, unique);
   const candidates = unique.filter(
-    (doc) => passesScope(doc, opts?.scope) && passesFilters(doc, parsed.filters),
+    (doc) => passesFilters(doc, parsed.filters),
   );
   const byId = new Map(candidates.map((doc) => [doc.id, doc]));
 
@@ -310,7 +310,6 @@ function resolveTargetId(name: string, docs: readonly Doc[]): string {
     exact.find((doc) => fold(doc.type) === "system") ??
     exact[0];
   if (chosen) return chosen.id;
-  if (name === "战斗系统") return "sys-battle";
   return name;
 }
 

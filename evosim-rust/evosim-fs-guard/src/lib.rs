@@ -311,9 +311,28 @@ pub fn open_worktree(root: &std::path::Path, agent_id: &str) -> std::io::Result<
     if safe.is_empty() {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "工作树代理无效"));
     }
-    let dest = root.join("worktrees").join(safe);
-    std::fs::create_dir_all(&dest)?;
-    std::fs::write(dest.join("AGENT"), agent_id.as_bytes())?;
+    use std::io::{Error, ErrorKind, Write};
+    std::fs::create_dir_all(root)?;
+    let parent = root.join("worktrees");
+    let dest = parent.join(safe);
+    for dir in [&parent, &dest] {
+        match std::fs::create_dir(dir) {
+            Ok(()) => {}
+            Err(err) if err.kind() == ErrorKind::AlreadyExists && dir.symlink_metadata()?.is_dir() => {}
+            Err(err) => return Err(err),
+        }
+    }
+    // 清洗或截断后的名字可能冲突，不能覆盖另一代理的所有权标记。
+    let marker = dest.join("AGENT");
+    match std::fs::File::create_new(&marker) {
+        Ok(mut file) => file.write_all(agent_id.as_bytes())?,
+        Err(err) if err.kind() == ErrorKind::AlreadyExists => {
+            if !marker.symlink_metadata()?.is_file() || std::fs::read(&marker)? != agent_id.as_bytes() {
+                return Err(Error::new(ErrorKind::AlreadyExists, "工作树已由其他代理占用"));
+            }
+        }
+        Err(err) => return Err(err),
+    }
     Ok(dest)
 }
 
@@ -670,6 +689,9 @@ mod tests {
         assert_eq!(dest, root.join("worktrees").join("agentb"));
         assert_eq!(fs::read_to_string(dest.join("AGENT")).unwrap(), "agent b");
         assert!(open_worktree(&root, "///").is_err());
+        assert!(open_worktree(&root, "agentb").is_err());
+        assert_eq!(open_worktree(&root, "agent b").unwrap(), dest);
+        assert_eq!(fs::read_to_string(dest.join("AGENT")).unwrap(), "agent b");
         assert!(!root.join(".git").exists());
         let _ = fs::remove_dir_all(&root);
     }

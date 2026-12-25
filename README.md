@@ -9,14 +9,14 @@
 
 ## 项目定位
 
-**EvoSim（演化推演）** 是三 App 协同体系（ApiForge / EvoSim / OmniWatch）的**中台核心**，以知识图谱引擎、多 Agent 并行协同、DAG→DSL→LLM 工作流编排与本体增强生成（OAG）为底座，双模式覆盖两大核心场景：
+**EvoSim（演化推演）** 是三 App 协同体系（spec2agent / EvoSim / OmniWatch）的**中台核心**，以知识图谱引擎、多 Agent 并行协同、DAG→DSL→LLM 工作流编排与本体增强生成（OAG）为底座，双模式覆盖两大核心场景：
 
 - **Evolution（0→1 系统设计演化）**：从空白或行业模板起步，通过多 Agent 协同、Gap Detection 与质量门禁（`aggregate >= 75` 且无单维度 `< 40`）逐模块生成设计与可部署代码。
 - **Simulation（沙盘推演与质量追溯）**：正向执行变更影响范围仿真（确定性 `ImpactPropagationEngine` + 图谱回放），反向从不良结果/图片追溯根因链路并输出推理轨迹。
 
 跨 App 边界约定：
 
-- **消费 ApiForge**：经 F8 查询接口消费外部 RAG 知识库（EvoSim 不自建外部 RAG 引擎）；经 A4 Scheduler 调度 ApiForge CLI 执行文档解析、代码读取与产出项目 SDK/OpenAPI/SKILL/MCP 封装（A5）。
+- **消费 [spec2agent](https://github.com/my-viggo-pod/spec2agent)**：经 F8 查询接口消费外部 RAG 知识库（EvoSim 不自建外部 RAG 引擎）；A4 通过本地适配器调度任务与 A5 接口资产导出。见[协议与配置](docs/spec2agent.md)和[Wave 验收脚本](scripts/e2e/README.md)。
 - **服务 OmniWatch**：经 F4 编排服务 API 与推演模板接口（`POST /reasoning/run`）输出带强制公开引用链与 LLM-as-Judge 公信力评分的推演报告。
 
 ---
@@ -28,7 +28,7 @@
 | 版本层 | 定位 | 核心功能编号 |
 |---|---|---|
 | **2.x 稳定基座** | RAG 模式完整管线与策略接口预留 | `F9` 图谱与 15 种多布局、`F3` 四合一图内搜索、`F4` DAG→DSL→LLM 编排引擎、`F5` 多 Agent 并行与多 CLI 协同、`F6` Gap Detection 与主动建议、`F2` 沙盘推演、`F8` 外部 RAG 检索消费、`F10` 浏览器式多任务窗口 + 4 项预留策略接口 |
-| **3.x 演化与生态** | 0→1 演化闭环与跨 App 导出生态 | `A1` 演化模式（0→1）、`A2` 预设行业 Agent 角色库、`A4` ApiForge 调度器、`A5` 代码库/图谱快照与产出项目接口资产导出 |
+| **3.x 演化与生态** | 0→1 演化闭环与跨 App 导出生态 | `A1` 演化模式（0→1）、`A2` 预设行业 Agent 角色库、`A4` spec2agent 调度器、`A5` 代码库/图谱快照与产出项目接口资产导出 |
 | **4.x 治理与交互** | 精细编辑回退、质量追溯与企业级治理 | `B3` 质量追溯与图谱更新审计、`B8` 草稿态节点编辑、`B9` 提交修改 5 步 AI 工作流与 Checkpoint 回退、`B10` 编辑器创造模式（YAML/JSON 组件沙箱）、`B11` 多模型 Admin Panel & BYOK、`B12` 全局命令面板、`RBAC` 六角色权限 |
 | **5.x OAG 与扩展** | 本体增强生成、确定性推理与插件生态 | `C17` 本体对象模型 + Schema 注册表 + KAG 互索引、`C13` 确定性逻辑工具、`C14` 动作闭环、`C15` 推演链双视图可见性、`C16` 检索权限护栏、`C18` 图谱关联检索、`C19` 三合一全文/语义/对象检索、`C1` 插件化与策略落地、`C2` LLM-as-Judge T3、`C3` 双层记忆中枢、`C4` 画布 AI 生图 |
 

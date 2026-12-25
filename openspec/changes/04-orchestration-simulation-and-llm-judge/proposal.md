@@ -15,7 +15,7 @@ EvoSim 的中台核心价值在于将硬编码管线升级为可编排的 `DAG �
 - 建立零 Tauri 耦合的 `evosim-actions`（Action 目录、Draft 2020-12 Schema 校验、两阶段幂等执行器与 Durable Run/Step 状态机）与 `evosim-judge`（声明式 JSON `DecisionSchema`、`Choice`/`Score`/`Noul`、`DecisionBackend`、`check_answers` 与 `DecisionJob` 断点续跑）。
 
 ### Out of Scope
-- 0→1 演化模式行业模板、ApiForge 调度与代码/接口资产导出（归属 `05-evolution-roles-bridge-plugins-and-memory`）。
+- 0→1 演化模式行业模板、spec2agent 调度与代码/接口资产导出（归属 `05-evolution-roles-bridge-plugins-and-memory`）。
 - 编辑器创造模式组件与插件市场（归属 `05-evolution-roles-bridge-plugins-and-memory`）。
 - 底层 Space Grant 鉴权与静默快照机制（已在 `03-security-mcp-agent-write-and-checkpoints` 定义，本变更直接消费）。
 - 任何 `tagspacespro/` 或 `@tagspacespro/*` 商业模块（永久禁止）。

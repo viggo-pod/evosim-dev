@@ -220,8 +220,8 @@ export const COMMANDS = [
   { id: "layout-fishbone", label: "布局：Fishbone", group: "layout" },
   { id: "layout-timeline", label: "布局：Timeline", group: "layout" },
   { id: "search-focus", label: "检索：聚焦搜索框", group: "search" },
-  { id: "goto-combat", label: "转到：战斗系统", group: "goto" },
-  { id: "goto-pay", label: "转到：结算模块", group: "goto" },
+  { id: "goto-order", label: "转到：订单服务", group: "goto" },
+  { id: "goto-pay", label: "转到：支付网关", group: "goto" },
   { id: "export-owl", label: "导出：校验 OWL 往返", group: "export" },
   { id: "help", label: "帮助：只读布局与验收", group: "help" },
 ] as const;

@@ -20,7 +20,7 @@
 
 ## 归档判定（2026-12-24）
 
-五个 OpenSpec Change 均不可归档。`openspec` 命令不在当前环境。`scripts/openspec-strict-check.mjs` 只通过了结构检查。`openspec/specs/` 尚未同步 capability 规格。判定记录见 [openspec/changes/archive/README.md](openspec/changes/archive/README.md)。下面各 Wave 的「评审回填」是对照清单后仍未闭合的增量，不把已有内核行为勾成完成。
+五个 OpenSpec Change 均不可归档。结构校验与产品功能验收分别记录。`openspec/specs/` 尚未同步 capability 规格。判定记录见 [openspec/changes/archive/README.md](openspec/changes/archive/README.md)。下面各 Wave 的「评审回填」是对照清单后仍未闭合的增量，不把已有内核行为勾成完成。
 
 ---
 
@@ -169,7 +169,7 @@
   - 暴露分层编排 API：企业级 `POST /workflow/{id}/run` + `GET /workflow/{id}/{status,result}`（mTLS/API key + 限流 + 审计）；订阅层 `POST /reasoning/run` + `GET /reasoning/{id}/report`（数据域逻辑隔离、强制引用链、无源结论剔除、不可用明确报错不扣额度）。
 - [ ] `W4-02` `[P0]` **构建确定性影响传播引擎 `ImpactPropagationEngine` 与沙盘推演回放（F2/C13）** · `Change: 04-orchestration-simulation-and-llm-judge` · `ADR: ADR-0008` · `Feature: F2, C13` · `Depends: W1-02, W2-01, W2-03`
   - Adapt `knovum`: `src-tauri/crates/spaces-knowledge/src/projection/relations.rs:64-181`（`find_relation_path`、`build_graph`、`find_path`、`is_symmetric_kind`），升级为支持方向感知全可达子图、拓扑排序、环路保护、边权重传播与确定性影响因子数值计算（LLM 仅消费确定性结果生成解释与报告）。
-  - 集成单节点/ApiForge 项目导入校验、孤立节点空影响集处理、图谱逐跳强度高亮与节拍脉冲回放（参考 `mind-map` `Demonstrate.js:L21-L444` + `archify` #6/#7）。
+  - 集成单节点/spec2agent 项目导入校验、孤立节点空影响集处理、图谱逐跳强度高亮与节拍脉冲回放（参考 `mind-map` `Demonstrate.js:L21-L444` + `archify` #6/#7）。
 - [ ] `W4-03` `[P1]` **实现 Gap Detection、拓扑健康巡检与 C14 动作闭环（F6/C14）** · `Change: 04-orchestration-simulation-and-llm-judge` · `ADR: ADR-0007` · `Feature: F6, C14` · `Depends: W1-02, W4-01`
   - Adapt `knovum`:
     - `src-tauri/crates/spaces-knowledge/src/health.rs:1-167`（`list_knowledge_health_issues`、`VALID_HEALTH_KINDS` 5 类：`unsupported-claim`/`contradicted-claim`/`ungrounded-evidence`/`answered-open-question`/`stale-provenance`）承接拓扑/历史主动风险建议（只读不自动改图）。
@@ -200,11 +200,11 @@
 - [ ] `W5-01` `[P1]` **实现 0→1 演化模式（A1）与预设行业 Agent 角色库（A2）** · `Change: 05-evolution-roles-bridge-plugins-and-memory` · `ADR: ADR-0003, ADR-0007` · `Feature: A1, A2` · `Depends: W1-04, W3-04, W4-01, W4-04`
   - Direct Port `mind-map`: `simple-mind-map/src/parse/{markdownTo.js:L46-L113, toMarkdown.js:L16-L49, toTxt.js:L1-L35}` 扩展段落保留，支撑 `gdd/*.md` ↔ 图谱双向转换。
   - 结合 `tagspaces` Core `taglibrary-utils.ts`（只读官方行业包 + 工作区自定义隔离）与 `spacedrive` `load_registry` 模式构建 `agent registry`（游戏/制造/物联/电商/合规模板 + Skill 链 + 校验规则）；对接 Phase 0–3 管线、Phase 1.5 质量门（`aggregate >= 75` 且无维度 `< 40`）、Phase 2 `pre-goal.sh` 7 步校验（含 `assert_quiescent`）与 `result/` 代码生成。
-- [ ] `W5-02` `[P1]` **实现 F8 外部 RAG 消费、A4 ApiForge 调度器与 A5 双类资产导出** · `Change: 05-evolution-roles-bridge-plugins-and-memory` · `ADR: ADR-0001, ADR-0004, ADR-0008` · `Feature: F8, A4, A5` · `Depends: W2-02, W3-02, W5-01`
-  - F8：接入 ApiForge 2.x 查询接口（本地 CLI 或 A4 Scheduler），保留接口侧 BM25 兜底，EvoSim 不自建外部 RAG 存储引擎；参考 `knovum` `search_multi_space`（`agent_mcp_server/query/search.rs:146-241`）跨库交错归并。
-  - A4：基于 Unix Socket（单机）/ gRPC（跨节点）调度 ApiForge 全 CLI，单容器单任务排队 + 进程级隔离 + 结果回调前端（参考 `knovum` `reserve_maintenance` + `durable::create`）。
+- [ ] `W5-02` `[P1]` **实现 F8 外部 RAG 消费、A4 spec2agent 调度器与 A5 双类资产导出** · `Change: 05-evolution-roles-bridge-plugins-and-memory` · `ADR: ADR-0001, ADR-0004, ADR-0008` · `Feature: F8, A4, A5` · `Depends: W2-02, W3-02, W5-01`
+  - F8：接入 spec2agent 查询接口（本地 CLI 或 A4 Scheduler），保留接口侧 BM25 兜底，EvoSim 不自建外部 RAG 存储引擎；参考 `knovum` `search_multi_space`（`agent_mcp_server/query/search.rs:146-241`）跨库交错归并。
+  - A4：基于 Unix Socket（单机）/ gRPC（跨节点）调度 spec2agent 适配任务，单容器单任务排队 + 进程级隔离 + 结果回调前端（参考 `knovum` `reserve_maintenance` + `durable::create`）。
   - A5 产物一（`result/` 代码包 + 图谱快照）：Direct Port `mind-map` `plugins/{Export.js:L17-L460, ExportPDF.js:L6-L71, ExportXMind.js:L4-L24}` + `parse/xmind.js:L18-L337`（PNG/SVG/PDF/XMind/MD/JSON）与 `tagspaces` Core `export-import-utils.ts:L49-L168` + `export-import-validators.ts:L29-L368` + `secure-crypto.ts:L157-L250`（`.tsec` 加密配置信封），叠加自包含单文件 HTML + `spec SHA-256` 交付收据 + 1h 签名下载 URL（2GB 上限分批）。
-  - A5 产物二（产出项目接口资产）：前置校验非文档类且 Docker 应用就绪，经 A4 调度 ApiForge F2+F4 输出 SDK/OpenAPI/SKILL.md/MCP JSON 到 `/data/output/`（失败重试 1 次并保留部分产出）。
+  - A5 产物二（产出项目接口资产）：前置校验非文档类且 Docker 应用就绪，经 A4 调度 spec2agent 输出 SDK/OpenAPI/SKILL.md/MCP JSON 到 `/data/output/`（失败重试 1 次并保留部分产出）。
 - [ ] `W5-03` `[P1]` **实现 B10 编辑器创造模式与 C1 插件化/策略扩展落地** · `Change: 05-evolution-roles-bridge-plugins-and-memory` · `ADR: ADR-0002, ADR-0007` · `Feature: B10, C1` · `Depends: W0-05, W3-05, W4-03`
   - 外接底部栏/顶部栏/侧边栏/右键菜单/多类型样式栏为 `editor-components.yaml`/JSON 列表型组件，经 `knovum` `compiled_validator` 模式校验 Schema，走 B8/B9 草稿-提交工作流落盘；参考 `tagspaces` Core `RenderPerspective.tsx:L186-L250`（`React.lazy` + `PerspectiveBoundary` `ErrorBoundary` 沙箱）与 `mind-map` `index.js:L113-L147,L731-L767`（双阶段插件生命周期）实现组件与插件沙箱隔离。
   - 落地 2.x 四项预留策略接口（`LayoutStrategy`/`SearchStrategy`/`AgentStrategy`/`WorkflowStepStrategy`）至少各 1 个扩展实现并验证替换后管线全通。
@@ -214,8 +214,15 @@
 - [ ] `W5-05` `[P0]` **全量验收回归与 AGPL-3.0 开源发布门禁总检** · `Change: 01..05` · `ADR: ADR-0001..0008` · `Feature: All` · `Depends: W5-01, W5-02, W5-03, W5-04`
   - 按 [CHECKLIST-spec-and-acceptance-gates.md](docs/checklists/CHECKLIST-spec-and-acceptance-gates.md) 跑通全部 23 项 `TC-02..TC-27` 验收用例、LLM-as-Judge T1–T3 门禁、静默快照/FTS5 对齐回归、乐观锁/冲突/Undo 回归与 Fail-Closed MCP/RBAC 渗透测试，复检 [CHECKLIST-agpl-license-compliance.md](docs/checklists/CHECKLIST-agpl-license-compliance.md) 全部通过后方可发版。
 
+### 可独立核验的子任务
+
+- [x] `W5-01` 七项前置校验逐项拒绝，行业包返回工作区归属及只读标记。
+- [x] `W5-02` EvoSim 侧检索引用校验、任务串行调度、接口资产预检与重试。测试替身仅在 Unix Socket 边界使用。
+- [ ] `W5-02` 核对 [spec2agent](https://github.com/my-viggo-pod/spec2agent) 真实入口、任务映射、授权和引用格式；接通容器并核对导出文件。
+- [x] `W5-05` 每个验收编号至少有一个可运行的分项脚本，先写脚本再执行端到端集成测试。
+
 ### 评审回填（未闭合）
 
-- [ ] `W5-R1` 阶段三门禁、外部检索、组件草稿和品牌词检查已有内核入口。外部检索不连 ApiForge，`remote` 为 false。下载地址不是签名 URL。生图仍不产生像素。
+- [ ] `W5-R1` 阶段三门禁、外部检索、组件草稿和品牌词检查已有内核入口。外部检索、任务调度与接口导出已有本地 Unix Socket 客户端，spec2agent 原生协议和实际产物待核验。下载地址不是签名 URL。生图仍不产生像素。
 - [x] `W5-R2` `POST /strategy/resolve` 可以换成 hierarchy、reverse、plan-only、code。未知 id 返回错误，不回退到默认实现。
-- [ ] `W5-R3` `TC-02` 到 `TC-27` 没有按清单整表执行。单测通过不能勾掉这张表。
+- [ ] `W5-R3` 23 个编号已对应[分项 E2E 脚本](scripts/e2e/waves.py)。完整验收仍缺少[功能矩阵](docs/checklists/workbench-grok-review.md)列出的真实模型、外部服务与部署验证。

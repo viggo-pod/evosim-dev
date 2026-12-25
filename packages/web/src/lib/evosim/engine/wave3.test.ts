@@ -16,6 +16,17 @@ import {
 } from "./wave3.ts";
 
 describe("wave 3 guard", () => {
+  it("不可见节点的关系不进入导出和推演", () => {
+    const [source, target] = SEED_OBJECTS;
+    const graph = [
+      { ...source, governance: { ...source.governance, accessLevel: "public" as const },
+        relations: [{ id: "edge", targetId: target.objectId, kind: "contains" as const }] },
+      { ...target, governance: { ...target.governance, accessLevel: "internal" as const } },
+    ];
+    assert.deepEqual(visibleObjects(graph, "guest").map((node) => node.relations), [[]]);
+    assert.equal(visibleObjects(graph, "developer")[0].relations.length, 1);
+  });
+
   it("drops unauthorized objects before search", () => {
     assert.equal(searchScoped(SEED_OBJECTS, SEED_TAGS, "失步", "guest").length, 0);
     assert.equal(visibleObjects(SEED_OBJECTS, "guest").some((object) => object.objectId === "risk-desync"), false);

@@ -14,7 +14,7 @@ import { preflightUndo } from "@/lib/evosim/engine/undoPreflight";
 import { searchHybrid, type Doc } from "@/lib/evosim/engine/hybrid";
 import { ShortcutStack } from "@/lib/evosim/engine/shortcuts";
 import { viewTrace, type Turn } from "@/lib/evosim/engine/trace";
-import { useEvosim } from "@/lib/evosim/store";
+import { useEvosim, useVisibleObjects } from "@/lib/evosim/store";
 
 const DOCS: Doc[] = [
   {
@@ -54,7 +54,7 @@ export function EngineSheet() {
   const [password, setPassword] = useState("");
   const [lockNote, setLockNote] = useState("未锁定");
   const [failures, setFailures] = useState(0);
-  const objects = useEvosim((state) => state.objects);
+  const objects = useVisibleObjects();
   const found = useMemo(() => searchHybrid(DOCS, query), [query]);
   const suggestions = useMemo(
     () =>

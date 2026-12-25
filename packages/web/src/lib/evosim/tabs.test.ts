@@ -115,3 +115,10 @@ describe("workspace tabs", () => {
     assert.equal(restored?.activeTabId, "c");
   });
 });
+
+it("本地与服务端恢复时过滤空标识和重复标签", () => {
+  const items = [tabs[0], { ...tabs[1], id: " " }, tabs[0], tabs[2]];
+  const expected = { tabs: [tabs[0], tabs[2]], activeTabId: "c" };
+  assert.deepEqual(readTabSession(JSON.stringify({ tabs: items, activeTabId: "c" })), expected);
+  assert.deepEqual(readServerSession({ ok: true, session: { tabs: items, activeTab: "c" } }), expected);
+});

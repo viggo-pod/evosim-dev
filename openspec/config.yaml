@@ -8,10 +8,10 @@ context: |
   Project: EvoSim（演化推演 — Project Evolution & Sandbox Simulation System，一体化 Monorepo `evosim-dev`）
   - 仓库与技术栈：统一单仓 https://github.com/viggo-pod/evosim-dev（本地 `/root/codespace/projects/evosim-dev`），同时承载 OpenSpec 规格文档与源码实现——10 个零 Tauri Rust 核心 crate（MSRV 1.95、`sqlx 0.9`、`axum 0.8`、`rmcp 3.9`、`lancedb 0.42` + `arrow 59`、`ts-rs 12` + `schemars 1.2`）+ React / TypeScript / ReactFlow 前端工作台（AGPL-3.0 移植代码隔离于 `packages/web/src/vendor-agpl/tagspaces-core/`）。
   - 定位：基于知识图谱引擎、多 Agent 协同、DAG→DSL→LLM 工作流编排与本体增强生成（OAG）的中台核心系统，双模式覆盖「Evolution 0→1 系统设计」与「Simulation 沙盘推演 + 质量根因反推」。
-  - 三 App 生态边界：消费 ApiForge 的文档解析/RAG 外部知识库查询接口（F8，EvoSim 不承载外部 RAG 引擎）与 CLI 调度（A4/A5）；对外通过编排服务 API 与推演模板接口（`POST /reasoning/run`）服务 OmniWatch 等下游消费方。
+  - 三 App 生态边界：消费 spec2agent 的文档解析/RAG 外部知识库查询接口（F8，EvoSim 不承载外部 RAG 引擎）与 CLI 调度（A4/A5）；对外通过编排服务 API 与推演模板接口（`POST /reasoning/run`）服务 OmniWatch 等下游消费方。
   - 版本能力分层（功能边界，全栈开源实现）：
     - 2.x 稳定基座：F9 知识图谱与 15 种多布局渲染（1k+ 节点切换 Cytoscape.js）、F3 四合一图内语义搜索、F4 DAG→DSL→LLM 工作流编排、F5 多 Agent 并行与多 CLI 协同（子树锁定 + worktree 隔离 + 合并队列）、F6 Gap Detection 与主动建议、F2 沙盘推演、F8 外部 RAG 检索消费、F10 浏览器式多任务窗口，以及 4 个策略扩展接口预留（LayoutStrategy / SearchStrategy / AgentStrategy / WorkflowStepStrategy）。
-    - 3.x 演化与生态能力：A1 演化模式（0→1，Phase 0→3 + 质量门 aggregate >= 75 且无维度 < 40）、A2 行业预设 Agent 角色库、A4 ApiForge 调度器、A5 代码库/图谱快照与产出项目接口资产导出。
+    - 3.x 演化与生态能力：A1 演化模式（0→1，Phase 0→3 + 质量门 aggregate >= 75 且无维度 < 40）、A2 行业预设 Agent 角色库、A4 spec2agent 调度器、A5 代码库/图谱快照与产出项目接口资产导出。
     - 4.x 治理与交互保障：B3 质量追溯与图谱更新审计、B8 用户自定义节点草稿态编辑、B9 提交修改 5 步 AI 工作流与 Checkpoint 双通道回退、B10 编辑器创造模式（全量 YAML/JSON 列表型可扩展组件 + 沙箱）、B11 多模型管理 Admin Panel 与 BYOK、B12 全局命令面板（⌘K/Ctrl+P）、六角色 RBAC 权限体系。
     - 5.x OAG 与可选扩展：C17 本体对象模型 + Schema 注册表 + KAG 双向互索引、C13 确定性逻辑工具（ImpactPropagationEngine）、C14 Gap→Action 动作闭环、C15 推演链双视图可见性（Trajectory + 决策因果链）、C16 检索权限护栏（检索期强制按 `governance.accessLevel` 过滤 + 五档操作授权）、C18 图谱关联检索、C19 三合一全文/语义/对象检索（含 Domain Mapping + KAG 概念对齐 + NL2Ontology）、C1 插件化与策略落地、C2 LLM-as-Judge T3 对比评分、C3 双层记忆中枢深度集成（TencentDB Agent Memory + Graphiti）、C4 画布 AI 生图。
 
