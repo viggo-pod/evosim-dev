@@ -3,8 +3,9 @@
 mod evolution;
 mod strategy;
 pub use evolution::{
-    export_archive, export_interfaces, export_memory_pack, fact_at, image_script, load_industry, outline_to_tree, pre_goal,
-    resign_download, schedule_jobs, sign_download, transfer_memory, tree_to_outline, Archive, ArchiveExport, DownloadStamp, Fact,
+    commit_components, compliance_clean, draft_component, export_archive, export_interfaces, export_memory_pack, fact_at,
+    image_script, load_industry, outline_to_tree, phase3, pre_goal, query_external, resign_download, schedule_jobs, sign_download,
+    transfer_memory, tree_to_outline, validate_component, Archive, ArchiveExport, DownloadStamp, EditorComponent, ExternalAnswer, Fact,
     InterfaceExport, MemoryPack, OutlineNode, PreGoalInput, RolePack,
 };
 pub use strategy::{

@@ -7,17 +7,21 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Router, response::IntoResponse};
 use evosim_actions::{
-    compile, export_archive, export_interfaces, export_memory_pack, image_script, impact, load_industry, outline_to_tree, pre_goal,
-    resolve, resign_download, run_typed, schedule_jobs, sign_download, submit_steps, transfer_memory, tree_to_outline, Archive, Fact,
-    PreGoalInput, Step, StrategyContract, TypedStep, WeightedEdge,
+    commit_components, compile, compliance_clean, draft_component, export_archive, export_interfaces, export_memory_pack, image_script,
+    impact, load_industry, outline_to_tree, phase3, pre_goal, query_external, resolve, resign_download, run_typed, schedule_jobs,
+    sign_download, submit_steps, transfer_memory, tree_to_outline, Archive, EditorComponent, Fact, PreGoalInput, Step,
+    StrategyContract, TypedStep, WeightedEdge,
 };
 use evosim_auth::{Epoch, OpAuth};
 use evosim_canvas_exchange::{layout_editable, pick_engine, place};
-use evosim_fs_guard::{still_inside, WriteTurn};
+use evosim_fs_guard::{diff_snapshots, still_inside, FileSnap, SnapChange, WriteTurn};
 use evosim_grounding::{associate, reason, CitedSource};
 use evosim_mcp_gateway::{bearer_challenge, bind_address, GateError, CHALLENGE_HEADER};
 use evosim_ontology::{to_rdf, upgrade_node_index, validate, OntologyObject, SchemaRegistry};
-use evosim_search::{apply_file_change, embed_text, embedding_status, grep_lines, relation_path, rrf_order, search, Access, Doc, FileChange, SearchQuery, SearchStatus, EMBED_MODEL, EMBED_STORE};
+use evosim_search::{
+    apply_file_change, apply_index_edits, embed_text, embedding_status, grep_lines, relation_path, rrf_order, search, Access, Doc,
+    FileChange, IndexEdit, SearchQuery, SearchStatus, EMBED_MODEL, EMBED_STORE,
+};
 use evosim_storage_sqlite::{SnapshotError, Store};
 use serde_json::{json, Value};
 
@@ -83,6 +87,7 @@ pub fn wave2_router() -> Router {
         .route("/search/grep", post(search_grep))
         .route("/search/embed", post(search_embed))
         .route("/search/file-change", post(search_file_change))
+        .route("/search/sync", post(search_sync))
 }
 
 #[derive(Clone)]
@@ -117,6 +122,10 @@ pub fn wave5_router() -> Router {
         .route("/evolution/archive", post(evolution_archive))
         .route("/evolution/download", post(evolution_download))
         .route("/evolution/outline", post(evolution_outline))
+        .route("/evolution/phase3", post(evolution_phase3))
+        .route("/evolution/external", post(evolution_external))
+        .route("/evolution/component", post(evolution_component))
+        .route("/evolution/compliance", post(evolution_compliance))
         .route("/evolution/image-script", post(evolution_image))
         .route("/strategy/resolve", post(strategy_resolve))
 }
@@ -703,6 +712,70 @@ async fn search_file_change(Json(body): Json<Value>) -> impl IntoResponse {
     (StatusCode::OK, Json(json!({"ok": true, "mode": "incremental", "docs": docs}))).into_response()
 }
 
+async fn search_sync(Json(body): Json<Value>) -> impl IntoResponse {
+    let mut docs = body
+        .get("docs")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(doc_from).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let Some(before) = snaps_from(body.get("before")) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "参数不合法"}))).into_response();
+    };
+    let Some(after) = snaps_from(body.get("after")) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "参数不合法"}))).into_response();
+    };
+    let files = body.get("files").and_then(Value::as_object);
+    let mut edits = Vec::new();
+    let mut listed = Vec::new();
+    for change in diff_snapshots(&before, &after) {
+        match change {
+            SnapChange::Removed(path) => {
+                listed.push(json!({"kind": "removed", "path": &path}));
+                edits.push(IndexEdit::Remove { path });
+            }
+            SnapChange::Added(path) => {
+                let Some(text) = file_text(files, &path) else {
+                    return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "缺少文件正文", "path": path}))).into_response();
+                };
+                listed.push(json!({"kind": "added", "path": &path}));
+                edits.push(IndexEdit::Upsert { path, text });
+            }
+            SnapChange::Changed(path) => {
+                let Some(text) = file_text(files, &path) else {
+                    return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "缺少文件正文", "path": path}))).into_response();
+                };
+                listed.push(json!({"kind": "changed", "path": &path}));
+                edits.push(IndexEdit::Upsert { path, text });
+            }
+        }
+    }
+    if let Err(reason) = apply_index_edits(&mut docs, &edits) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response();
+    }
+    let docs = docs.iter().map(|doc| json!({"id": doc.id, "title": doc.title, "text": doc.text, "path": doc.path})).collect::<Vec<_>>();
+    (
+        StatusCode::OK,
+        Json(json!({"ok": true, "mode": "incremental", "store": "memory", "watcher": null, "changes": listed, "docs": docs})),
+    )
+        .into_response()
+}
+
+fn file_text(files: Option<&serde_json::Map<String, Value>>, path: &str) -> Option<String> {
+    files?.get(path)?.as_str().map(str::to_string)
+}
+
+fn snaps_from(value: Option<&Value>) -> Option<Vec<FileSnap>> {
+    let items = value?.as_array()?;
+    let mut snaps = Vec::new();
+    for item in items {
+        snaps.push(FileSnap {
+            path: item.get("path").and_then(Value::as_str)?.to_string(),
+            fingerprint: item.get("fingerprint").and_then(Value::as_u64)?,
+        });
+    }
+    Some(snaps)
+}
+
 async fn mcp_challenge(headers: HeaderMap) -> impl IntoResponse {
     let authorization = headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok());
     match bearer_challenge(authorization) {
@@ -1031,6 +1104,80 @@ fn outline_from(value: &Value) -> Option<evosim_actions::OutlineNode> {
             .unwrap_or_default(),
         children: outlines_from(value.get("children").unwrap_or(&Value::Null)),
     })
+}
+
+async fn evolution_phase3(Json(body): Json<Value>) -> impl IntoResponse {
+    let dimensions = body
+        .get("dimensions")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_i64).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let (ok, failures, result) = phase3(
+        body.get("aggregate").and_then(Value::as_i64).unwrap_or(0),
+        &dimensions,
+        body.get("pendingMerges").and_then(Value::as_u64).unwrap_or(0),
+        body.get("confirmed").and_then(Value::as_bool).unwrap_or(false),
+    );
+    (StatusCode::OK, Json(json!({"ok": ok, "failures": failures, "result": result}))).into_response()
+}
+
+async fn evolution_external(Json(body): Json<Value>) -> impl IntoResponse {
+    let query = body.get("query").and_then(Value::as_str).unwrap_or("");
+    let reachable = body.get("reachable").and_then(Value::as_bool).unwrap_or(false);
+    let quota = body.get("embeddingQuota").and_then(Value::as_i64).unwrap_or(0);
+    match query_external(reachable, quota, query) {
+        Ok(answer) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": answer.ok,
+                "error": answer.error,
+                "mode": answer.mode,
+                "remote": answer.remote,
+                "citation": answer.citation,
+            })),
+        )
+            .into_response(),
+        Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
+    }
+}
+
+async fn evolution_component(Json(body): Json<Value>) -> impl IntoResponse {
+    let mut list = body
+        .get("list")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(component_from).collect::<Vec<_>>())
+        .unwrap_or_default();
+    if body.get("commit").and_then(Value::as_bool).unwrap_or(false) {
+        return match commit_components(&list) {
+            Ok(()) => (StatusCode::OK, Json(json!({"ok": true, "committed": true, "list": components_json(&list)}))).into_response(),
+            Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
+        };
+    }
+    let Some(component) = body.get("component").and_then(component_from) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "参数不合法"}))).into_response();
+    };
+    match draft_component(&mut list, component) {
+        Ok(()) => (StatusCode::OK, Json(json!({"ok": true, "committed": false, "list": components_json(&list)}))).into_response(),
+        Err(errors) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "errors": errors}))).into_response(),
+    }
+}
+
+fn component_from(value: &Value) -> Option<EditorComponent> {
+    Some(EditorComponent {
+        id: value.get("id").and_then(Value::as_str)?.to_string(),
+        region: value.get("region").and_then(Value::as_str)?.to_string(),
+        title: value.get("title").and_then(Value::as_str)?.to_string(),
+    })
+}
+
+fn components_json(list: &[EditorComponent]) -> Value {
+    Value::Array(list.iter().map(|item| json!({"id": item.id, "region": item.region, "title": item.title})).collect())
+}
+
+async fn evolution_compliance(Json(body): Json<Value>) -> impl IntoResponse {
+    let source = body.get("source").and_then(Value::as_str).unwrap_or("");
+    let clean = compliance_clean(source);
+    (StatusCode::OK, Json(json!({"ok": clean, "clean": clean}))).into_response()
 }
 
 async fn evolution_image(Json(body): Json<Value>) -> impl IntoResponse {
@@ -1542,6 +1689,22 @@ mod tests {
         assert!(changed.contains("\"mode\":\"incremental\""), "{changed}");
         assert!(changed.contains("\"title\":\"新\""), "{changed}");
         assert!(changed.contains("\"path\":\"b.md\""), "{changed}");
+
+        let synced = exchange(
+            addr,
+            &post_json(
+                "/search/sync",
+                r#"{"docs":[{"id":"gdd/old.md","title":"旧","text":"旧","path":"gdd/old.md"}],"before":[{"path":"gdd/old.md","fingerprint":1}],"after":[{"path":"gdd/pay.md","fingerprint":2}],"files":{"gdd/pay.md":"锁库存"}}"#,
+            ),
+        )
+        .await;
+        assert!(synced.contains("200"), "{synced}");
+        assert!(synced.contains("\"watcher\":null"), "{synced}");
+        assert!(synced.contains("\"store\":\"memory\""), "{synced}");
+        assert!(synced.contains("\"kind\":\"removed\""), "{synced}");
+        assert!(synced.contains("\"kind\":\"added\""), "{synced}");
+        assert!(synced.contains("\"text\":\"锁库存\""), "{synced}");
+        assert!(synced.contains("gdd/old.md"), "{synced}");
     }
 
     #[tokio::test]
@@ -1746,6 +1909,21 @@ mod tests {
         assert!(pack.contains("\"kind\":\"Memory\""), "{pack}");
         assert!(pack.contains("\"fileKind\":\"Markdown\""), "{pack}");
         assert!(pack.contains("\"sampledHash\""), "{pack}");
+
+        let blocked = exchange(
+            addr,
+            &post_json("/evolution/phase3", r#"{"aggregate":60,"dimensions":[30,80],"pendingMerges":1,"confirmed":false}"#),
+        )
+        .await;
+        assert!(blocked.contains("确认弹窗未通过"), "{blocked}");
+        assert!(blocked.contains("\"result\":null"), "{blocked}");
+
+        let external = exchange(addr, &post_json("/evolution/external", r#"{"reachable":false,"query":"库存"}"#)).await;
+        assert!(external.contains("ApiForge 不可达，等待恢复"), "{external}");
+        assert!(external.contains("\"remote\":false"), "{external}");
+
+        let banned = exchange(addr, &post_json("/evolution/compliance", r#"{"source":"tagspacespro/secret"}"#)).await;
+        assert!(banned.contains("\"clean\":false"), "{banned}");
     }
 
     fn post_json(path: &str, body: &str) -> String {

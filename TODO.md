@@ -113,7 +113,7 @@
 ### 评审回填（未闭合）
 
 - [x] `W2-R1` 节点数达到 1000 时加载 Cytoscape.js。无头实例保持缩放、平移和选中。画布选中变化不再重置平移。
-- [ ] `W2-R2` 嵌入缓存仍是进程内存，不是 LanceDB。`snapshot_tree` 能比较文件增删改。没有 inotify 常驻监听。
+- [ ] `W2-R2` `POST /search/sync` 用目录快照差异更新内存文档。嵌入缓存仍是进程内存，不是 LanceDB。没有 inotify 常驻监听。
 - [x] `W2-R3` 浏览器通过 `POST /db/session` 与 `POST /db/session/load` 读写 `workspace_sessions`。服务不在时退回 `sessionStorage`。
 - [x] `W2-R4` 未固定标签用 `window.open` 拆到新浏览器窗口。固定标签拆不出去。这不是独立桌面壳。
 
@@ -216,6 +216,6 @@
 
 ### 评审回填（未闭合）
 
-- [ ] `W5-R1` 代码包归档有 2GB 上限，快照失败只记错误，旧包会复用。下载地址是一小时本地时效戳，不是签名 URL。记忆包用 BLAKE3，文件种类仍是 Markdown。大纲可以和 Markdown 互转。生图仍不产生像素。
+- [ ] `W5-R1` 阶段三门禁、外部检索、组件草稿和品牌词检查已有内核入口。外部检索不连 ApiForge，`remote` 为 false。下载地址不是签名 URL。生图仍不产生像素。
 - [x] `W5-R2` `POST /strategy/resolve` 可以换成 hierarchy、reverse、plan-only、code。未知 id 返回错误，不回退到默认实现。
 - [ ] `W5-R3` `TC-02` 到 `TC-27` 没有按清单整表执行。单测通过不能勾掉这张表。

@@ -552,6 +552,57 @@ pub fn apply_file_change(docs: &mut Vec<Doc>, change: FileChange) {
     });
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IndexEdit {
+    Upsert { path: String, text: String },
+    Remove { path: String },
+}
+
+/// Apply a directory diff to the in-memory document list. This does not write LanceDB and does not watch the disk.
+pub fn apply_index_edits(docs: &mut Vec<Doc>, edits: &[IndexEdit]) -> Result<usize, &'static str> {
+    for edit in edits {
+        let path = match edit {
+            IndexEdit::Upsert { path, .. } | IndexEdit::Remove { path } => path.as_str(),
+        };
+        if !relative_index_path(path) {
+            return Err("路径不合法");
+        }
+        match edit {
+            IndexEdit::Remove { path } => apply_file_change(
+                docs,
+                FileChange {
+                    id: path.clone(),
+                    deleted: true,
+                    title: String::new(),
+                    text: String::new(),
+                    path: path.clone(),
+                },
+            ),
+            IndexEdit::Upsert { path, text } => {
+                let title = path.rsplit('/').next().unwrap_or(path.as_str());
+                apply_file_change(
+                    docs,
+                    FileChange {
+                        id: path.clone(),
+                        deleted: false,
+                        title: title.to_string(),
+                        text: text.clone(),
+                        path: path.clone(),
+                    },
+                );
+            }
+        }
+    }
+    Ok(edits.len())
+}
+
+fn relative_index_path(path: &str) -> bool {
+    if path.is_empty() || path.starts_with('/') || path.contains('\\') || path.contains('\0') {
+        return false;
+    }
+    path.split('/').all(|part| !part.is_empty() && part != "." && part != ".." && !part.starts_with('.'))
+}
+
 pub fn embedding_status(has_key: bool) -> SearchStatus {
     if has_key { SearchStatus::Ok } else { SearchStatus::Degraded }
 }
@@ -1057,5 +1108,25 @@ mod tests {
                 ("z".into(), HealthKind::ContradictedClaim),
             ]
         );
+    }
+
+    #[test]
+    fn index_edits_follow_a_snapshot_diff_and_reject_a_parent_path() {
+        let mut docs = vec![doc("gdd/old.md", "旧", "", Access::Internal, "gdd/old.md")];
+        let edits = [
+            IndexEdit::Remove { path: "gdd/old.md".into() },
+            IndexEdit::Upsert { path: "gdd/pay.md".into(), text: "锁库存".into() },
+        ];
+        assert_eq!(apply_index_edits(&mut docs, &edits).unwrap(), 2);
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].id, "gdd/pay.md");
+        assert_eq!(docs[0].title, "pay.md");
+        assert_eq!(docs[0].text, "锁库存");
+        let again = [IndexEdit::Upsert { path: "gdd/pay.md".into(), text: "新".into() }];
+        apply_index_edits(&mut docs, &again).unwrap();
+        assert_eq!(docs[0].text, "新");
+        assert_eq!(docs.len(), 1);
+        assert!(apply_index_edits(&mut docs, &[IndexEdit::Remove { path: "../secret".into() }]).is_err());
+        assert!(apply_index_edits(&mut docs, &[IndexEdit::Upsert { path: ".env".into(), text: "x".into() }]).is_err());
     }
 }

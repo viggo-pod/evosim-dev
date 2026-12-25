@@ -35,7 +35,7 @@
 
 ## 6. 评审回填（未闭合，本 Change 不可归档）
 
-- [ ] 6.1 代码包归档、下载时效、记忆包哈希和大纲互转已有内核入口。下载地址没有签名，生图不产生像素。不能据此归档。
+- [ ] 6.1 阶段三门禁、外部检索、组件草稿和品牌词检查已有内核入口。外部检索不连 ApiForge。下载地址没有签名，生图不产生像素。不能据此归档。
 - [x] 6.2 四个策略各有一个替换实现。`POST /strategy/resolve` 换成后返回新 id，未知 id 不回退。
 - [ ] 6.3 `TC-02` 到 `TC-27` 按 [CHECKLIST-spec-and-acceptance-gates.md](../../../docs/checklists/CHECKLIST-spec-and-acceptance-gates.md) 整表执行。单项单测不能代替这张表。
 

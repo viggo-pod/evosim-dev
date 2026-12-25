@@ -345,6 +345,133 @@ pub fn export_memory_pack(facts: &[Fact]) -> Result<MemoryPack, &'static str> {
     })
 }
 
+pub fn phase3(aggregate: i64, dimensions: &[i64], pending_merges: u64, confirmed: bool) -> (bool, Vec<String>, Option<&'static str>) {
+    let (_, failed) = pre_goal(&PreGoalInput {
+        front_matter: true,
+        headings: true,
+        links: true,
+        relations: true,
+        aggregate,
+        dimensions: dimensions.to_vec(),
+        pending_merges,
+        result_writable: true,
+    });
+    let mut failures: Vec<String> = failed.into_iter().map(str::to_string).collect();
+    if !confirmed {
+        failures.push("确认弹窗未通过".to_string());
+    }
+    if dimensions.iter().any(|score| *score < 40) {
+        failures.push("质量门：维度低于 40".to_string());
+    }
+    if aggregate < 75 {
+        failures.push("质量门：综合分低于 75".to_string());
+    }
+    let mut unique = Vec::new();
+    for item in failures {
+        if !unique.contains(&item) {
+            unique.push(item);
+        }
+    }
+    if unique.is_empty() { (true, unique, Some("result/order-service.ts")) } else { (false, unique, None) }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalAnswer {
+    pub ok: bool,
+    pub error: Option<&'static str>,
+    pub mode: Option<&'static str>,
+    pub remote: bool,
+    pub citation: Option<String>,
+}
+
+/// Local citation only. `remote` stays false because this process does not call ApiForge.
+pub fn query_external(reachable: bool, embedding_quota: i64, query: &str) -> Result<ExternalAnswer, &'static str> {
+    if query.trim().is_empty() {
+        return Err("参数不合法");
+    }
+    if !reachable {
+        return Ok(ExternalAnswer {
+            ok: false,
+            error: Some("ApiForge 不可达，等待恢复"),
+            mode: None,
+            remote: false,
+            citation: None,
+        });
+    }
+    let mode = if embedding_quota > 0 { "embed" } else { "bm25" };
+    Ok(ExternalAnswer {
+        ok: true,
+        error: None,
+        mode: Some(mode),
+        remote: false,
+        citation: Some(format!("apiforge://kb/{}#1", percent_encode(query))),
+    })
+}
+
+fn percent_encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(byte as char),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditorComponent {
+    pub id: String,
+    pub region: String,
+    pub title: String,
+}
+
+pub fn validate_component(component: &EditorComponent) -> Result<(), Vec<&'static str>> {
+    let mut errors = Vec::new();
+    if component.id.trim().is_empty() {
+        errors.push("缺少 id");
+    }
+    if component.title.trim().is_empty() {
+        errors.push("缺少 title");
+    }
+    if !matches!(component.region.as_str(), "sidebar" | "top" | "bottom" | "menu") {
+        errors.push("region 不合法");
+    }
+    if errors.is_empty() { Ok(()) } else { Err(errors) }
+}
+
+pub fn draft_component(list: &mut Vec<EditorComponent>, component: EditorComponent) -> Result<(), Vec<&'static str>> {
+    validate_component(&component)?;
+    if let Some(slot) = list.iter_mut().find(|item| item.id == component.id) {
+        *slot = component;
+    } else {
+        list.push(component);
+    }
+    Ok(())
+}
+
+pub fn commit_components(list: &[EditorComponent]) -> Result<(), &'static str> {
+    if list.iter().any(|item| validate_component(item).is_err()) {
+        Err("组件不合法")
+    } else {
+        Ok(())
+    }
+}
+
+const BANNED_TOKENS: &[&str] = &[
+    "tagspacespro/",
+    "@tagspacespro/",
+    "Pro.exportAsCsv",
+    "Pro.UI.AiGenerationDialog",
+    "Pro.contextProviders.AiTemplatesContext",
+    "Pro.contextProviders.FileTemplatesContext",
+    "public/modules/@tagspacespro/",
+];
+
+pub fn compliance_clean(source: &str) -> bool {
+    !BANNED_TOKENS.iter().any(|token| source.contains(token))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,5 +566,42 @@ mod tests {
         assert_eq!(pack.sampled_hash, pack.integrity_hash);
         assert_eq!(pack.sampled_hash.len(), 64);
         assert_eq!(evosim_content_id::kind_from_path("memory/team.md"), evosim_content_id::ContentKind::Markdown);
+    }
+
+    #[test]
+    fn phase_external_and_components_do_not_call_out() {
+        let (ok, failures, result) = phase3(60, &[30, 80], 1, false);
+        assert!(!ok);
+        assert!(result.is_none());
+        assert!(failures.iter().any(|item| item == "确认弹窗未通过"));
+        assert!(failures.iter().any(|item| item == "质量门：维度低于 40"));
+        assert!(failures.iter().any(|item| item == "质量门：综合分低于 75"));
+        let (ok, failures, result) = phase3(88, &[80, 90], 0, true);
+        assert!(ok);
+        assert!(failures.is_empty());
+        assert_eq!(result, Some("result/order-service.ts"));
+
+        let down = query_external(false, 0, "库存").unwrap();
+        assert!(!down.ok);
+        assert!(!down.remote);
+        assert_eq!(down.error, Some("ApiForge 不可达，等待恢复"));
+        let local = query_external(true, 0, "库存").unwrap();
+        assert!(local.ok);
+        assert!(!local.remote);
+        assert_eq!(local.mode, Some("bm25"));
+        assert!(local.citation.unwrap().starts_with("apiforge://kb/"));
+        assert!(query_external(true, 1, "  ").is_err());
+
+        let mut list = Vec::new();
+        assert!(draft_component(&mut list, EditorComponent { id: "  ".into(), region: "sidebar".into(), title: "栏".into() }).is_err());
+        draft_component(&mut list, EditorComponent { id: "side".into(), region: "sidebar".into(), title: "栏".into() }).unwrap();
+        draft_component(&mut list, EditorComponent { id: "side".into(), region: "top".into(), title: "顶".into() }).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].region, "top");
+        assert!(commit_components(&list).is_ok());
+        list[0].region = "dock".into();
+        assert_eq!(commit_components(&list), Err("组件不合法"));
+        assert!(compliance_clean("evosim panel"));
+        assert!(!compliance_clean("import from tagspacespro/x"));
     }
 }
