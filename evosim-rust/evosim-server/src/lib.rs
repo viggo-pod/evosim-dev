@@ -6,7 +6,10 @@ use axum::extract::{Json, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Router, response::IntoResponse};
-use evosim_actions::{compile, impact, run_typed, submit_steps, Step, TypedStep, WeightedEdge};
+use evosim_actions::{
+    compile, export_interfaces, image_script, impact, load_industry, pre_goal, resolve, run_typed, schedule_jobs, submit_steps,
+    transfer_memory, Fact, PreGoalInput, Step, StrategyContract, TypedStep, WeightedEdge,
+};
 use evosim_auth::{Epoch, OpAuth};
 use evosim_canvas_exchange::{layout_editable, pick_engine, place};
 use evosim_fs_guard::{still_inside, WriteTurn};
@@ -25,6 +28,7 @@ pub fn router() -> Router {
         .merge(wave1_router())
         .merge(wave2_router())
         .merge(wave3_router())
+        .merge(wave5_router())
 }
 
 #[derive(Clone)]
@@ -57,6 +61,7 @@ pub fn store_router(store: Store) -> Router {
         .merge(wave1_router())
         .merge(wave2_router())
         .merge(wave3_router())
+        .merge(wave5_router())
 }
 
 /// Ontology upgrade/validate/RDF and RAG association. No database.
@@ -97,6 +102,18 @@ pub fn wave3_router() -> Router {
         .route("/workflow/{id}/run", post(workflow_run_id))
         .route("/mcp/challenge", post(mcp_challenge))
         .with_state(state)
+}
+
+/// Evolution gates, role packs, and strategy swap. No database and no image model.
+pub fn wave5_router() -> Router {
+    Router::new()
+        .route("/evolution/pre-goal", post(evolution_pre_goal))
+        .route("/evolution/role", post(evolution_role))
+        .route("/evolution/schedule", post(evolution_schedule))
+        .route("/evolution/interfaces", post(evolution_interfaces))
+        .route("/evolution/memory", post(evolution_memory))
+        .route("/evolution/image-script", post(evolution_image))
+        .route("/strategy/resolve", post(strategy_resolve))
 }
 
 pub fn listen_allowed(bind: &str, tls: bool) -> Result<(), GateError> {
@@ -768,6 +785,138 @@ fn workflow_response(workflow_id: Option<&str>, body: &Value) -> axum::response:
     }
 }
 
+async fn evolution_pre_goal(Json(body): Json<Value>) -> impl IntoResponse {
+    let dimensions = body
+        .get("dimensions")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(|item| item.as_i64()).collect())
+        .unwrap_or_default();
+    let (ok, failed) = pre_goal(&PreGoalInput {
+        front_matter: body.get("frontMatter").and_then(Value::as_bool).unwrap_or(false),
+        headings: body.get("headings").and_then(Value::as_bool).unwrap_or(false),
+        links: body.get("links").and_then(Value::as_bool).unwrap_or(false),
+        relations: body.get("relations").and_then(Value::as_bool).unwrap_or(false),
+        aggregate: body.get("aggregate").and_then(Value::as_i64).unwrap_or(0),
+        dimensions,
+        pending_merges: body.get("pendingMerges").and_then(Value::as_u64).unwrap_or(0),
+        result_writable: body.get("resultWritable").and_then(Value::as_bool).unwrap_or(false),
+    });
+    (StatusCode::OK, Json(json!({"ok": ok, "failed": failed}))).into_response()
+}
+
+async fn evolution_role(Json(body): Json<Value>) -> impl IntoResponse {
+    let industry = body.get("industry").and_then(Value::as_str).unwrap_or("");
+    let workspace = body.get("workspaceId").and_then(Value::as_str).unwrap_or("");
+    match load_industry(industry, workspace) {
+        Ok(pack) => (
+            StatusCode::OK,
+            Json(json!({"ok": true, "industry": pack.industry, "skills": pack.skills, "rules": pack.rules, "tags": pack.tags})),
+        )
+            .into_response(),
+        Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
+    }
+}
+
+async fn evolution_schedule(Json(body): Json<Value>) -> impl IntoResponse {
+    let commands = body
+        .get("commands")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect::<Vec<_>>())
+        .unwrap_or_default();
+    match schedule_jobs(&commands) {
+        Ok(jobs) => {
+            let callbacks = jobs.into_iter().map(|(command, at)| json!({"command": command, "status": "done", "at": at})).collect::<Vec<_>>();
+            (StatusCode::OK, Json(json!({"ok": true, "serial": true, "callbacks": callbacks}))).into_response()
+        }
+        Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
+    }
+}
+
+async fn evolution_interfaces(Json(body): Json<Value>) -> impl IntoResponse {
+    let kind = body.get("kind").and_then(Value::as_str).unwrap_or("");
+    let running = body.get("running").and_then(Value::as_bool).unwrap_or(false);
+    let fail_at = body.get("failAt").and_then(Value::as_str);
+    let report = export_interfaces(kind, running, fail_at);
+    (StatusCode::OK, Json(json!({
+        "scheduled": report.scheduled,
+        "ok": report.ok,
+        "kept": report.kept,
+        "failedStep": report.failed_step,
+        "reason": report.reason,
+        "retries": report.retries,
+    })))
+    .into_response()
+}
+
+async fn evolution_memory(Json(body): Json<Value>) -> impl IntoResponse {
+    let role = body.get("role").and_then(Value::as_str).unwrap_or("guest");
+    let records = body
+        .get("records")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    Some((
+                        item.get("score").and_then(Value::as_i64)?,
+                        item.get("text").and_then(Value::as_str)?,
+                        item.get("access").and_then(Value::as_str)?,
+                    ))
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let borrowed = records.iter().map(|(score, text, access)| (*score, *text, *access)).collect::<Vec<_>>();
+    let lines = transfer_memory(&borrowed, role);
+    let facts = body
+        .get("facts")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    Some(Fact {
+                        id: item.get("id").and_then(Value::as_str)?.to_string(),
+                        value: item.get("value").and_then(Value::as_str)?.to_string(),
+                        valid_from: item.get("validFrom").and_then(Value::as_str)?.to_string(),
+                        valid_to: item.get("validTo").and_then(Value::as_str).map(str::to_string),
+                        access: item.get("access").and_then(Value::as_str).unwrap_or("team").to_string(),
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let at = body.get("at").and_then(Value::as_str).unwrap_or("");
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    let value = evosim_actions::fact_at(&facts, id, at).map(|fact| fact.value.clone());
+    (StatusCode::OK, Json(json!({"ok": true, "lines": lines, "value": value}))).into_response()
+}
+
+async fn evolution_image(Json(body): Json<Value>) -> impl IntoResponse {
+    let node = body.get("nodeId").and_then(Value::as_str).unwrap_or("");
+    let tag = body.get("tag").and_then(Value::as_str).unwrap_or("");
+    let reference = body.get("reference").and_then(Value::as_bool).unwrap_or(false);
+    match image_script(node, tag, reference) {
+        Ok(events) => (StatusCode::OK, Json(json!({"ok": true, "pixels": false, "events": events}))).into_response(),
+        Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
+    }
+}
+
+async fn strategy_resolve(Json(body): Json<Value>) -> impl IntoResponse {
+    let contract = StrategyContract {
+        layout: body.get("layout").and_then(Value::as_str).unwrap_or("").to_string(),
+        search: body.get("search").and_then(Value::as_str).unwrap_or("").to_string(),
+        agent: body.get("agent").and_then(Value::as_str).unwrap_or("").to_string(),
+        step: body.get("step").and_then(Value::as_str).unwrap_or("").to_string(),
+    };
+    match resolve(&contract) {
+        Ok((layout, search, agent, step)) => {
+            (StatusCode::OK, Json(json!({"ok": true, "layout": layout, "search": search, "agent": agent, "step": step}))).into_response()
+        }
+        Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
+    }
+}
+
 async fn guard_inside(Json(body): Json<Value>) -> impl IntoResponse {
     let root = body.get("root").and_then(Value::as_str).unwrap_or("");
     let path = body.get("path").and_then(Value::as_str).unwrap_or("");
@@ -1366,6 +1515,62 @@ mod tests {
         assert!(named.contains("200"), "{named}");
         assert!(named.contains("\"id\":\"pay\""), "{named}");
         assert!(named.contains("\"engine\":\"evosim-actions\""), "{named}");
+    }
+
+    #[tokio::test]
+    async fn wave5_loopback_loads_a_role_and_swaps_strategies() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router()).await;
+        });
+
+        let role = exchange(
+            addr,
+            &post_json("/evolution/role", r#"{"industry":"ecommerce","workspaceId":"shop"}"#),
+        )
+        .await;
+        assert!(role.contains("200"), "{role}");
+        assert!(role.contains("\"skills\":[\"checkout\",\"fulfillment\"]"), "{role}");
+
+        let unknown = exchange(addr, &post_json("/evolution/role", r#"{"industry":"space","workspaceId":"shop"}"#)).await;
+        assert!(unknown.contains("400"), "{unknown}");
+        assert!(unknown.contains("行业未知"), "{unknown}");
+
+        let gate = exchange(
+            addr,
+            &post_json(
+                "/evolution/pre-goal",
+                r#"{"frontMatter":true,"headings":true,"links":true,"relations":true,"aggregate":80,"dimensions":[90],"pendingMerges":0,"resultWritable":true}"#,
+            ),
+        )
+        .await;
+        assert!(gate.contains("\"ok\":true"), "{gate}");
+        assert!(gate.contains("\"failed\":[]"), "{gate}");
+
+        let swapped = exchange(
+            addr,
+            &post_json(
+                "/strategy/resolve",
+                r#"{"layout":"hierarchy","search":"reverse","agent":"plan-only","step":"code"}"#,
+            ),
+        )
+        .await;
+        assert!(swapped.contains("200"), "{swapped}");
+        assert!(swapped.contains("\"layout\":\"hierarchy\""), "{swapped}");
+        assert!(swapped.contains("\"step\":\"code\""), "{swapped}");
+
+        let refused = exchange(
+            addr,
+            &post_json("/strategy/resolve", r#"{"layout":"radial","search":"lexical","agent":"confirm-each","step":"llm"}"#),
+        )
+        .await;
+        assert!(refused.contains("400"), "{refused}");
+        assert!(refused.contains("radial"), "{refused}");
+
+        let script = exchange(addr, &post_json("/evolution/image-script", r#"{"nodeId":"pay","tag":"flat","reference":false}"#)).await;
+        assert!(script.contains("\"pixels\":false"), "{script}");
+        assert!(script.contains("sse:style:flat"), "{script}");
     }
 
     fn post_json(path: &str, body: &str) -> String {

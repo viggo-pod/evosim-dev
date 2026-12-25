@@ -1,6 +1,11 @@
 //! Durable workflow runs and a read-only action catalog.
 
+mod evolution;
 mod strategy;
+pub use evolution::{
+    export_interfaces, fact_at, image_script, load_industry, pre_goal, schedule_jobs, transfer_memory, Fact, InterfaceExport,
+    PreGoalInput, RolePack,
+};
 pub use strategy::{
     resolve, AgentStrategy, CodeStep, ConfirmEach, FreeLayout, HierarchyLayout, LayoutStrategy, LexicalOrder,
     LlmStep, PlanOnly, ReverseOrder, SearchStrategy, StrategyContract, WorkflowStepStrategy,

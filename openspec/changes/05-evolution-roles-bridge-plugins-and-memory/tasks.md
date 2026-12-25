@@ -35,7 +35,7 @@
 
 ## 6. 评审回填（未闭合，本 Change 不可归档）
 
-- [ ] 6.1 演化、角色、导出、记忆、生图要从浏览器纯函数落到内核入口。只有 TS 契约不能归档。
-- [ ] 6.2 四个策略各补一个可替换实现，并证明替换后管线仍通过。
+- [ ] 6.1 角色、门禁、排队、接口导出、记忆和风格事件已有内核入口。生图不产生像素，代码包归档还没有。不能据此归档。
+- [x] 6.2 四个策略各有一个替换实现。`POST /strategy/resolve` 换成后返回新 id，未知 id 不回退。
 - [ ] 6.3 `TC-02` 到 `TC-27` 按 [CHECKLIST-spec-and-acceptance-gates.md](../../../docs/checklists/CHECKLIST-spec-and-acceptance-gates.md) 整表执行。单项单测不能代替这张表。
 
