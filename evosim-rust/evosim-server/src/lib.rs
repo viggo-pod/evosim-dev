@@ -7,8 +7,9 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::routing::{get, post};
 use axum::{Router, response::IntoResponse};
 use evosim_actions::{
-    compile, export_interfaces, image_script, impact, load_industry, pre_goal, resolve, run_typed, schedule_jobs, submit_steps,
-    transfer_memory, Fact, PreGoalInput, Step, StrategyContract, TypedStep, WeightedEdge,
+    compile, export_archive, export_interfaces, export_memory_pack, image_script, impact, load_industry, outline_to_tree, pre_goal,
+    resolve, resign_download, run_typed, schedule_jobs, sign_download, submit_steps, transfer_memory, tree_to_outline, Archive, Fact,
+    PreGoalInput, Step, StrategyContract, TypedStep, WeightedEdge,
 };
 use evosim_auth::{Epoch, OpAuth};
 use evosim_canvas_exchange::{layout_editable, pick_engine, place};
@@ -112,6 +113,10 @@ pub fn wave5_router() -> Router {
         .route("/evolution/schedule", post(evolution_schedule))
         .route("/evolution/interfaces", post(evolution_interfaces))
         .route("/evolution/memory", post(evolution_memory))
+        .route("/evolution/memory-pack", post(evolution_memory_pack))
+        .route("/evolution/archive", post(evolution_archive))
+        .route("/evolution/download", post(evolution_download))
+        .route("/evolution/outline", post(evolution_outline))
         .route("/evolution/image-script", post(evolution_image))
         .route("/strategy/resolve", post(strategy_resolve))
 }
@@ -892,6 +897,142 @@ async fn evolution_memory(Json(body): Json<Value>) -> impl IntoResponse {
     (StatusCode::OK, Json(json!({"ok": true, "lines": lines, "value": value}))).into_response()
 }
 
+async fn evolution_archive(Json(body): Json<Value>) -> impl IntoResponse {
+    let snapshot_ok = body.get("snapshotOk").and_then(Value::as_bool).unwrap_or(false);
+    let bytes = body.get("bytes").and_then(Value::as_u64).unwrap_or(0);
+    let previous = body.get("previous").and_then(archive_from);
+    let report = export_archive(snapshot_ok, bytes, previous);
+    let archive = report.archive.as_ref().map(|item| json!({"id": item.id, "bytes": item.bytes, "manifest": item.manifest}));
+    (
+        if report.ok { StatusCode::OK } else { StatusCode::BAD_REQUEST },
+        Json(json!({
+            "ok": report.ok,
+            "error": report.error,
+            "archive": archive,
+            "snapshotOk": report.snapshot_ok,
+            "snapshotError": report.snapshot_error,
+            "reused": report.reused,
+            "signed": false,
+        })),
+    )
+        .into_response()
+}
+
+fn archive_from(value: &Value) -> Option<Archive> {
+    Some(Archive {
+        id: value.get("id").and_then(Value::as_str)?.to_string(),
+        bytes: value.get("bytes").and_then(Value::as_u64)?,
+        manifest: value.get("manifest").and_then(Value::as_str)?.to_string(),
+    })
+}
+
+async fn evolution_download(Json(body): Json<Value>) -> impl IntoResponse {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    let now = body.get("now").and_then(Value::as_u64).unwrap_or(0);
+    let issued = body.get("issuedAt").and_then(Value::as_u64).unwrap_or(now);
+    let result = if body.get("resign").and_then(Value::as_bool).unwrap_or(false) {
+        resign_download(id, now)
+    } else {
+        sign_download(id, issued, now)
+    };
+    match result {
+        Ok(stamp) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "url": stamp.url,
+                "expired": stamp.expired,
+                "archiveId": stamp.archive_id,
+                "rearchived": stamp.rearchived,
+                "signed": false,
+            })),
+        )
+            .into_response(),
+        Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
+    }
+}
+
+async fn evolution_memory_pack(Json(body): Json<Value>) -> impl IntoResponse {
+    let facts = body
+        .get("facts")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    Some(Fact {
+                        id: item.get("id").and_then(Value::as_str)?.to_string(),
+                        value: item.get("value").and_then(Value::as_str)?.to_string(),
+                        valid_from: item.get("validFrom").and_then(Value::as_str)?.to_string(),
+                        valid_to: item.get("validTo").and_then(Value::as_str).map(str::to_string),
+                        access: item.get("access").and_then(Value::as_str).unwrap_or("team").to_string(),
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    match export_memory_pack(&facts) {
+        Ok(pack) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "kind": pack.kind,
+                "fileKind": "Markdown",
+                "text": pack.text,
+                "sampledHash": pack.sampled_hash,
+                "integrityHash": pack.integrity_hash,
+            })),
+        )
+            .into_response(),
+        Err(reason) => (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": reason}))).into_response(),
+    }
+}
+
+async fn evolution_outline(Json(body): Json<Value>) -> impl IntoResponse {
+    if let Some(markdown) = body.get("markdown").and_then(Value::as_str) {
+        let tree = outline_to_tree(markdown);
+        return (StatusCode::OK, Json(json!({"ok": true, "nodes": outline_json(&tree)}))).into_response();
+    }
+    if let Some(nodes) = body.get("nodes") {
+        let tree = outlines_from(nodes);
+        return (StatusCode::OK, Json(json!({"ok": true, "markdown": tree_to_outline(&tree)}))).into_response();
+    }
+    (StatusCode::BAD_REQUEST, Json(json!({"ok": false, "reason": "参数不合法"}))).into_response()
+}
+
+fn outline_json(nodes: &[evosim_actions::OutlineNode]) -> Value {
+    Value::Array(
+        nodes
+            .iter()
+            .map(|node| {
+                json!({
+                    "level": node.level,
+                    "title": node.title,
+                    "notes": node.notes,
+                    "children": outline_json(&node.children),
+                })
+            })
+            .collect(),
+    )
+}
+
+fn outlines_from(value: &Value) -> Vec<evosim_actions::OutlineNode> {
+    value.as_array().map(|items| items.iter().filter_map(outline_from).collect()).unwrap_or_default()
+}
+
+fn outline_from(value: &Value) -> Option<evosim_actions::OutlineNode> {
+    Some(evosim_actions::OutlineNode {
+        level: value.get("level").and_then(Value::as_u64)? as u32,
+        title: value.get("title").and_then(Value::as_str)?.to_string(),
+        notes: value
+            .get("notes")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(|item| item.as_str().map(str::to_string)).collect())
+            .unwrap_or_default(),
+        children: outlines_from(value.get("children").unwrap_or(&Value::Null)),
+    })
+}
+
 async fn evolution_image(Json(body): Json<Value>) -> impl IntoResponse {
     let node = body.get("nodeId").and_then(Value::as_str).unwrap_or("");
     let tag = body.get("tag").and_then(Value::as_str).unwrap_or("");
@@ -1571,6 +1712,40 @@ mod tests {
         let script = exchange(addr, &post_json("/evolution/image-script", r#"{"nodeId":"pay","tag":"flat","reference":false}"#)).await;
         assert!(script.contains("\"pixels\":false"), "{script}");
         assert!(script.contains("sse:style:flat"), "{script}");
+
+        let archive = exchange(
+            addr,
+            &post_json("/evolution/archive", r#"{"snapshotOk":false,"bytes":12}"#),
+        )
+        .await;
+        assert!(archive.contains("200"), "{archive}");
+        assert!(archive.contains("\"id\":\"arc-12\""), "{archive}");
+        assert!(archive.contains("图谱快照校验失败"), "{archive}");
+        assert!(archive.contains("\"signed\":false"), "{archive}");
+
+        let huge = exchange(
+            addr,
+            &post_json("/evolution/archive", r#"{"snapshotOk":true,"bytes":2147483649}"#),
+        )
+        .await;
+        assert!(huge.contains("400"), "{huge}");
+        assert!(huge.contains("代码包超过 2GB"), "{huge}");
+
+        let outline = exchange(addr, &post_json("/evolution/outline", r##"{"markdown":"# 支付\n- 下单"}"##)).await;
+        assert!(outline.contains("\"title\":\"支付\""), "{outline}");
+        assert!(outline.contains("\"title\":\"下单\""), "{outline}");
+
+        let pack = exchange(
+            addr,
+            &post_json(
+                "/evolution/memory-pack",
+                r#"{"facts":[{"id":"f1","value":"锁库存","validFrom":"2026-01-01"}]}"#,
+            ),
+        )
+        .await;
+        assert!(pack.contains("\"kind\":\"Memory\""), "{pack}");
+        assert!(pack.contains("\"fileKind\":\"Markdown\""), "{pack}");
+        assert!(pack.contains("\"sampledHash\""), "{pack}");
     }
 
     fn post_json(path: &str, body: &str) -> String {

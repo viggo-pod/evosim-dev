@@ -3,8 +3,9 @@
 mod evolution;
 mod strategy;
 pub use evolution::{
-    export_interfaces, fact_at, image_script, load_industry, pre_goal, schedule_jobs, transfer_memory, Fact, InterfaceExport,
-    PreGoalInput, RolePack,
+    export_archive, export_interfaces, export_memory_pack, fact_at, image_script, load_industry, outline_to_tree, pre_goal,
+    resign_download, schedule_jobs, sign_download, transfer_memory, tree_to_outline, Archive, ArchiveExport, DownloadStamp, Fact,
+    InterfaceExport, MemoryPack, OutlineNode, PreGoalInput, RolePack,
 };
 pub use strategy::{
     resolve, AgentStrategy, CodeStep, ConfirmEach, FreeLayout, HierarchyLayout, LayoutStrategy, LexicalOrder,

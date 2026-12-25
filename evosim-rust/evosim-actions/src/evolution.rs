@@ -164,6 +164,187 @@ pub fn image_script(node_id: &str, tag: &str, reference: bool) -> Result<Vec<Str
     ])
 }
 
+const ARCHIVE_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
+const DOWNLOAD_TTL_MS: u64 = 60 * 60 * 1000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Archive {
+    pub id: String,
+    pub bytes: u64,
+    pub manifest: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveExport {
+    pub ok: bool,
+    pub error: Option<&'static str>,
+    pub archive: Option<Archive>,
+    pub snapshot_ok: bool,
+    pub snapshot_error: Option<&'static str>,
+    pub reused: bool,
+}
+
+/// Pack a code archive. A failed graph snapshot is recorded, not turned into a second archive.
+pub fn export_archive(snapshot_ok: bool, bytes: u64, previous: Option<Archive>) -> ArchiveExport {
+    let snapshot_error = if snapshot_ok { None } else { Some("图谱快照校验失败") };
+    if bytes > ARCHIVE_LIMIT {
+        return ArchiveExport {
+            ok: false,
+            error: Some("代码包超过 2GB"),
+            archive: previous.clone(),
+            snapshot_ok,
+            snapshot_error,
+            reused: previous.is_some(),
+        };
+    }
+    let reused = previous.is_some();
+    let archive = previous.unwrap_or_else(|| Archive {
+        id: format!("arc-{bytes}"),
+        bytes,
+        manifest: format!("manifest-{bytes}"),
+    });
+    ArchiveExport { ok: true, error: None, archive: Some(archive), snapshot_ok, snapshot_error, reused }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadStamp {
+    pub url: String,
+    pub expired: bool,
+    pub archive_id: String,
+    pub rearchived: bool,
+}
+
+/// Local expiry stamp. This is not a signed CDN URL.
+pub fn sign_download(archive_id: &str, issued_at: u64, now: u64) -> Result<DownloadStamp, &'static str> {
+    if archive_id.trim().is_empty() {
+        return Err("参数不合法");
+    }
+    Ok(DownloadStamp {
+        url: format!("https://download.local/{archive_id}?t={issued_at}"),
+        expired: now.saturating_sub(issued_at) >= DOWNLOAD_TTL_MS,
+        archive_id: archive_id.to_string(),
+        rearchived: false,
+    })
+}
+
+pub fn resign_download(archive_id: &str, now: u64) -> Result<DownloadStamp, &'static str> {
+    sign_download(archive_id, now, now)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutlineNode {
+    pub level: u32,
+    pub title: String,
+    pub notes: Vec<String>,
+    pub children: Vec<OutlineNode>,
+}
+
+pub fn outline_to_tree(markdown: &str) -> Vec<OutlineNode> {
+    let mut roots = Vec::new();
+    let mut stack: Vec<OutlineNode> = Vec::new();
+    for raw in markdown.lines() {
+        let trimmed = raw.trim();
+        if let Some(title) = heading_title(trimmed) {
+            let level = trimmed.chars().take_while(|ch| *ch == '#').count() as u32;
+            let node = OutlineNode { level, title, notes: Vec::new(), children: Vec::new() };
+            while stack.last().is_some_and(|parent| parent.level >= node.level) {
+                let done = stack.pop().expect("stack just had a parent");
+                attach(&mut roots, &mut stack, done);
+            }
+            stack.push(node);
+            continue;
+        }
+        if let Some((level, title)) = list_item(raw) {
+            let node = OutlineNode { level, title, notes: Vec::new(), children: Vec::new() };
+            attach(&mut roots, &mut stack, node);
+            continue;
+        }
+        if !trimmed.is_empty() {
+            if let Some(current) = stack.last_mut() {
+                current.notes.push(trimmed.to_string());
+            }
+        }
+    }
+    while let Some(done) = stack.pop() {
+        attach(&mut roots, &mut stack, done);
+    }
+    roots
+}
+
+fn attach(roots: &mut Vec<OutlineNode>, stack: &mut [OutlineNode], node: OutlineNode) {
+    if let Some(parent) = stack.last_mut() {
+        parent.children.push(node);
+    } else {
+        roots.push(node);
+    }
+}
+
+fn heading_title(trimmed: &str) -> Option<String> {
+    let marks = trimmed.chars().take_while(|ch| *ch == '#').count();
+    if !(1..=6).contains(&marks) {
+        return None;
+    }
+    let rest = trimmed[marks..].strip_prefix(|ch: char| ch.is_whitespace())?;
+    let title = rest.trim();
+    if title.is_empty() { None } else { Some(title.to_string()) }
+}
+
+fn list_item(raw: &str) -> Option<(u32, String)> {
+    let indent = raw.chars().take_while(|ch| *ch == ' ').count();
+    let body = &raw[indent..];
+    let title = body.strip_prefix("- ").or_else(|| body.strip_prefix("* "))?.trim();
+    if title.is_empty() {
+        return None;
+    }
+    Some((7 + (indent / 2) as u32, title.to_string()))
+}
+
+pub fn tree_to_outline(nodes: &[OutlineNode]) -> String {
+    let mut lines = Vec::new();
+    fn emit(lines: &mut Vec<String>, node: &OutlineNode) {
+        if node.level <= 6 {
+            lines.push(format!("{} {}", "#".repeat(node.level as usize), node.title));
+        } else {
+            lines.push(format!("{}- {}", "  ".repeat(node.level.saturating_sub(7) as usize), node.title));
+        }
+        lines.extend(node.notes.iter().cloned());
+        for child in &node.children {
+            emit(lines, child);
+        }
+    }
+    for node in nodes {
+        emit(&mut lines, node);
+    }
+    lines.join("\n")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryPack {
+    pub kind: &'static str,
+    pub text: String,
+    pub sampled_hash: String,
+    pub integrity_hash: String,
+}
+
+/// Hash the pack as `memory/team.md`. The asset label is Memory; the file kind stays Markdown.
+pub fn export_memory_pack(facts: &[Fact]) -> Result<MemoryPack, &'static str> {
+    if facts.is_empty() {
+        return Err("空记忆包");
+    }
+    let text = facts
+        .iter()
+        .map(|fact| format!("{}@{}={}", fact.id, fact.valid_from, fact.value))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let identity = evosim_content_id::identity_from_bytes("memory/team.md", text.as_bytes()).map_err(|_| "空记忆包")?;
+    Ok(MemoryPack {
+        kind: "Memory",
+        text,
+        sampled_hash: identity.sampled_hash,
+        integrity_hash: identity.integrity_hash,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,5 +394,50 @@ mod tests {
         let events = image_script("pay", "flat", false).unwrap();
         assert!(events.iter().all(|event| event.starts_with("sse:")));
         assert!(!events.iter().any(|event| event.contains("png")));
+    }
+
+    #[test]
+    fn archive_outline_and_memory_pack_have_hard_limits() {
+        let made = export_archive(false, 12, None);
+        assert!(made.ok);
+        assert_eq!(made.snapshot_error, Some("图谱快照校验失败"));
+        assert_eq!(made.archive.as_ref().unwrap().id, "arc-12");
+        let again = export_archive(true, 99, made.archive.clone());
+        assert!(again.reused);
+        assert_eq!(again.archive.as_ref().unwrap().bytes, 12);
+        let too_big = export_archive(true, 2 * 1024 * 1024 * 1024 + 1, None);
+        assert_eq!(too_big.error, Some("代码包超过 2GB"));
+        assert!(too_big.archive.is_none());
+
+        let fresh = sign_download("arc-12", 0, 60 * 60 * 1000).unwrap();
+        assert!(fresh.expired);
+        assert_eq!(fresh.url, "https://download.local/arc-12?t=0");
+        let renewed = resign_download("arc-12", 5_000).unwrap();
+        assert!(!renewed.expired);
+        assert!(!renewed.rearchived);
+        assert!(sign_download(" ", 0, 0).is_err());
+
+        let source = "# 支付\n锁库存\n- 下单\n## 失败\n超时\n";
+        let tree = outline_to_tree(source);
+        assert_eq!(tree.len(), 1);
+        assert_eq!(tree[0].title, "支付");
+        assert_eq!(tree[0].notes, vec!["锁库存".to_string()]);
+        assert_eq!(tree[0].children[0].title, "下单");
+        assert_eq!(tree[0].children[1].title, "失败");
+        assert_eq!(tree_to_outline(&tree), "# 支付\n锁库存\n- 下单\n## 失败\n超时");
+
+        assert_eq!(export_memory_pack(&[]).unwrap_err(), "空记忆包");
+        let pack = export_memory_pack(&[Fact {
+            id: "f1".into(),
+            value: "锁库存".into(),
+            valid_from: "2026-01-01".into(),
+            valid_to: None,
+            access: "team".into(),
+        }])
+        .unwrap();
+        assert_eq!(pack.kind, "Memory");
+        assert_eq!(pack.sampled_hash, pack.integrity_hash);
+        assert_eq!(pack.sampled_hash.len(), 64);
+        assert_eq!(evosim_content_id::kind_from_path("memory/team.md"), evosim_content_id::ContentKind::Markdown);
     }
 }

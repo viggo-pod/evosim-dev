@@ -1907,6 +1907,7 @@ dependencies = [
 name = "evosim-actions"
 version = "0.1.0"
 dependencies = [
+ "evosim-content-id",
  "schemars 1.2.2",
  "serde",
  "ts-rs",

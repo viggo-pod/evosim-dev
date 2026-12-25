@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+evosim-content-id = { path = "../evosim-content-id" }
 schemars = { workspace = true }
 serde = { workspace = true }
 ts-rs = { workspace = true }
