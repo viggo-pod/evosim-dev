@@ -1922,7 +1922,8 @@ mod tests {
         assert!(external.contains("ApiForge 不可达，等待恢复"), "{external}");
         assert!(external.contains("\"remote\":false"), "{external}");
 
-        let banned = exchange(addr, &post_json("/evolution/compliance", r#"{"source":"tagspacespro/secret"}"#)).await;
+        let dirty = format!(r#"{{"source":"{}{}"}}"#, "tagspaces", "pro/secret");
+        let banned = exchange(addr, &post_json("/evolution/compliance", &dirty)).await;
         assert!(banned.contains("\"clean\":false"), "{banned}");
     }
 

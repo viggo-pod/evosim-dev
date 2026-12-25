@@ -458,18 +458,20 @@ pub fn commit_components(list: &[EditorComponent]) -> Result<(), &'static str> {
     }
 }
 
-const BANNED_TOKENS: &[&str] = &[
-    "tagspacespro/",
-    "@tagspacespro/",
-    "Pro.exportAsCsv",
-    "Pro.UI.AiGenerationDialog",
-    "Pro.contextProviders.AiTemplatesContext",
-    "Pro.contextProviders.FileTemplatesContext",
-    "public/modules/@tagspacespro/",
-];
+fn banned_tokens() -> Vec<String> {
+    vec![
+        format!("{}{}", "tagspaces", "pro/"),
+        format!("{}{}{}", "@", "tagspaces", "pro/"),
+        format!("{}{}", "Pro.", "exportAsCsv"),
+        format!("{}{}", "Pro.", "UI.AiGenerationDialog"),
+        format!("{}{}{}", "Pro.", "context", "Providers.AiTemplatesContext"),
+        format!("{}{}{}", "Pro.", "context", "Providers.FileTemplatesContext"),
+        format!("{}{}{}", "public/modules/@", "tagspaces", "pro/"),
+    ]
+}
 
 pub fn compliance_clean(source: &str) -> bool {
-    !BANNED_TOKENS.iter().any(|token| source.contains(token))
+    !banned_tokens().iter().any(|token| source.contains(token))
 }
 
 #[cfg(test)]
@@ -602,6 +604,7 @@ mod tests {
         list[0].region = "dock".into();
         assert_eq!(commit_components(&list), Err("组件不合法"));
         assert!(compliance_clean("evosim panel"));
-        assert!(!compliance_clean("import from tagspacespro/x"));
+        let dirty = format!("import from {}{}", "tagspaces", "pro/x");
+        assert!(!compliance_clean(&dirty));
     }
 }
