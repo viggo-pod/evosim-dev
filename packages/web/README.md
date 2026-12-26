@@ -33,3 +33,33 @@ CHROMIUM_PATH=/usr/bin/chromium npm run e2e --prefix packages/web
 ```
 
 浏览器测试会构建生产包，并在 5181 端口单独启动预览。若已安装 Playwright 自带 Chromium，可省略 `CHROMIUM_PATH`。测试使用模拟会话响应，覆盖布局、命令、标签拆分和并发恢复。实际数据库读写需另行联调。
+
+## 本地项目与导出
+
+在启动 Rust 服务前设置以下变量。项目目录下只读取 gdd 和 implementation 直属的普通 Markdown 文件。索引使用项目外专属的私有目录，权限 0700，勿与其他项目共用。
+
+```bash
+export EVOSIM_PROJECT_ROOT=/绝对路径/项目
+export EVOSIM_PROJECT_INDEX="$(mktemp -d)"
+evosim-rust/target/debug/evosim-server
+```
+
+如需复用文件身份，重启时指定同一索引目录。服务每 500 毫秒扫描文件元数据，写入 node-index.json、edges.json、node-contents。支持相对 Markdown 链接。单文件上限 1 MiB，最多 5000 个文件、32 MiB 和 20000 条边。选择「加载项目」刷新并替换当前视图。先导出需保留的画布。侧栏使用浏览器内的图数据，独立的 POST /project/search 支持正文检索和以问号结尾的本地向量查询。
+
+小图通过 ReactFlow 展示，1000 个节点起使用 Cytoscape。自由布局支持拖动。文本节点的 JSON Canvas 支持导入和导出，暂不支持导入文件和分组节点。另可导出 HTML、SVG、PNG、PDF 和 XMind。导出仅面向当前可见对象。实际操作见[端到端脚本](../../scripts/e2e/waves.py)。
+
+## 工作流与评审
+
+同时设置 EVOSIM_SESSION_DB 与 EVOSIM_LOCAL_WORKFLOWS=1 后启动服务，通过 Rust HTTP 端口直接调用。下面的启动请求执行检索后暂停，恢复请求执行依赖步骤。对同一工作流编号提交不一致计划返回 409。
+
+```bash
+curl -fsS http://127.0.0.1:7331/workflow/demo/start -H 'Content-Type: application/json' \\
+  -d '{"steps":[{"id":"库存","kind":"retrieve"},{"id":"确认","kind":"condition","needs":["库存"]}],"docs":[{"id":"source1","text":"库存预占"}],"pauseAfter":"库存"}'
+curl -fsS http://127.0.0.1:7331/workflow/demo/resume -H 'Content-Type: application/json' -d '{}'
+```
+
+使用本机 Ollama 时配置 EVOSIM_OLLAMA_PORT 和 EVOSIM_OLLAMA_MODEL，并在 POST /judge/evaluate 或 /impact 请求中指定 `"backend":"ollama"`。模型只解释影响结果，评分需返回有引用的概率分布。未配置模型时显式请求模型会返回 503。可参考[协议测试](../../scripts/e2e/waves.py)中的 test_tc24_loopback。
+
+## 本机协作
+
+在受信任的 Git 仓库运行 `evosim-agent <代理名> <相对子树> <受信命令> [参数...]`。工具在 Git 公共目录内的 evosim/worktrees 下创建独立的 detached worktree，以首次启动时的 HEAD 为基线并保留之后的编辑。父子路径互斥，同级路径可并行。非空 merge-queue.json 阻止执行。锁只约束使用该工具的协作者，命令仍拥有当前账户的系统权限。

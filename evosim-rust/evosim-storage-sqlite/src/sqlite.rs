@@ -207,6 +207,23 @@ impl Store {
         Ok(false)
     }
 
+    pub async fn workflow_state(&mut self, id: &str) -> Result<Option<(String, String, i64)>, SnapshotError> {
+        sqlx::query_as("SELECT plan, outputs, revision FROM local_workflows WHERE id = ?")
+            .bind(id).fetch_optional(&mut self.conn).await.map_err(db)
+    }
+
+    // 首次写入和断点推进均在单个 SQL 语句内校验，避免不同进程覆盖已有结果。
+    pub async fn checkpoint_step(&mut self, id: &str, plan: &str, outputs: &str, revision: i64) -> Result<bool, SnapshotError> {
+        let result = if revision == 0 {
+            sqlx::query("INSERT INTO local_workflows VALUES (?, ?, ?, 1) ON CONFLICT(id) DO NOTHING")
+                .bind(id).bind(plan).bind(outputs).execute(&mut self.conn).await
+        } else {
+            sqlx::query("UPDATE local_workflows SET outputs = ?, revision = revision+1 WHERE id = ? AND revision = ? AND plan = ?")
+                .bind(outputs).bind(id).bind(revision).bind(plan).execute(&mut self.conn).await
+        }.map_err(db)?;
+        Ok(result.rows_affected() == 1)
+    }
+
     pub async fn save_compiled_run(
         &mut self,
         run_id: &str,
@@ -873,7 +890,7 @@ const MIGRATION_11: [&str; 1] = [
     "CREATE TABLE workspace_sessions (session_id TEXT PRIMARY KEY, tabs_json TEXT NOT NULL, active_tab TEXT NOT NULL)",
 ];
 
-const MIGRATIONS: [&'static [&'static str]; 11] = [
+const MIGRATIONS: [&'static [&'static str]; 12] = [
     &MIGRATION_1,
     &MIGRATION_2,
     &MIGRATION_3,
@@ -885,6 +902,7 @@ const MIGRATIONS: [&'static [&'static str]; 11] = [
     &MIGRATION_9,
     &MIGRATION_10,
     &MIGRATION_11,
+    &["CREATE TABLE local_workflows (id TEXT PRIMARY KEY, plan TEXT NOT NULL, outputs TEXT NOT NULL, revision INTEGER NOT NULL)"],
 ];
 
 async fn migrate(conn: &mut SqliteConnection) -> Result<(), SnapshotError> {
@@ -1082,10 +1100,10 @@ mod tests {
     async fn migrations_apply_once_and_reject_a_newer_database() {
         let path = dest("mig");
         let mut store = Store::open_file(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 11);
+        assert_eq!(store.schema_version().await.unwrap(), 12);
         drop(store);
         let mut again = Store::open_existing(&path).await.unwrap();
-        assert_eq!(again.schema_version().await.unwrap(), 11);
+        assert_eq!(again.schema_version().await.unwrap(), 12);
         drop(again);
         let options = SqliteConnectOptions::from_str(&format!("sqlite:{}", path.display())).unwrap();
         let mut conn = SqliteConnection::connect_with(&options).await.unwrap();
@@ -1126,7 +1144,7 @@ mod tests {
         drop(conn);
 
         let mut store = Store::open_existing(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 11);
+        assert_eq!(store.schema_version().await.unwrap(), 12);
         let row: (String, i64, String) = sqlx::query_as("SELECT title, revision, kind FROM objects WHERE object_id = 'pay'")
             .fetch_one(&mut store.conn)
             .await
@@ -1342,7 +1360,7 @@ mod tests {
     async fn ontology_objects_link_and_rebind_only_when_the_hash_matches() {
         let path = dest("onto");
         let mut store = Store::open_file(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 11);
+        assert_eq!(store.schema_version().await.unwrap(), 12);
         store
             .save_ontology("pay", "spec", "document", "支付", "{}", Some("gdd/pay.md"), Some("abc"), "read")
             .await
@@ -1385,7 +1403,7 @@ mod tests {
     async fn workspace_sessions_round_trip_and_reject_an_empty_id() {
         let path = dest("session");
         let mut store = Store::open_file(&path).await.unwrap();
-        assert_eq!(store.schema_version().await.unwrap(), 11);
+        assert_eq!(store.schema_version().await.unwrap(), 12);
         store.save_session("main", r#"[{"id":"a"}]"#, "a").await.unwrap();
         assert_eq!(
             store.load_session("main").await.unwrap(),

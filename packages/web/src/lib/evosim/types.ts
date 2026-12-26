@@ -154,6 +154,7 @@ export type OntologyObject = {
     accessLevel?: AccessLevel;
   };
   face?: NodeFace;
+  canvasSize?: { width: number; height: number };
   x: number;
   y: number;
 };

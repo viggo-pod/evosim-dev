@@ -47,10 +47,10 @@ export function toCanvas(
       id: object.objectId,
       type: "text",
       text: object.title,
-      x: object.x ?? 0,
-      y: object.y ?? 0,
-      width: 0,
-      height: 0,
+      x: Math.round(object.x ?? 0),
+      y: Math.round(object.y ?? 0),
+      width: object.canvasSize?.width ?? 180,
+      height: object.canvasSize?.height ?? 68,
     });
     for (const relation of object.relations) {
       const edge: CanvasEdge = {
@@ -175,4 +175,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isManagedAssetPath(file: unknown): boolean {
   return typeof file === "string" && ASSET_PATH.test(file);
+}
+
+/** 将已通过结构校验的文本画布转换为可编辑对象，其他节点类型明确拒绝，避免静默丢失。 */
+export function materializeCanvas(doc: CanvasDocument): OntologyObject[] | null {
+  if (!doc.nodes.length || doc.nodes.length > 5000 || (doc.edges?.length ?? 0) > 20000) return null;
+  const objects = new Map<string, OntologyObject>();
+  for (const node of doc.nodes) {
+    if (node.type !== "text" || typeof node.text !== "string" || !node.text.trim() ||
+        !node.id.trim() || Object.hasOwn(Object.prototype, node.id) ||
+        [node.x, node.y, node.width, node.height].some(v => !Number.isSafeInteger(v) || Math.abs(v) > 1000000) ||
+        node.width < 0 || node.height < 0) return null;
+    objects.set(node.id, {
+      objectId: node.id, objectType: "Module", title: node.text, properties: { status: "draft", summary: "" },
+      governance: { status: "draft", schemaVersion: "5.0.0", accessLevel: "internal" },
+      sources: [], relations: [], x: node.x, y: node.y, canvasSize: { width: node.width, height: node.height },
+      face: { group: "document", source: "graph.canvas", slug: node.id, icon: "doc", subtitle: "Canvas" },
+    });
+  }
+  for (const edge of doc.edges ?? []) {
+    if (edge.label !== undefined && typeof edge.label !== "string") return null;
+    objects.get(edge.fromNode)?.relations.push({id: edge.id, targetId: edge.toNode, kind: "dependsOn", label: edge.label});
+  }
+  return [...objects.values()];
 }

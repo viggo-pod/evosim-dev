@@ -84,6 +84,9 @@ while IFS= read -r -d '' path; do
 done < <(find . \
   -path './.git' -prune -o \
   -path './node_modules' -prune -o \
+  -path './evosim-rust/target' -prune -o \
+  -path './packages/web/node_modules' -prune -o \
+  -path './packages/web/dist' -prune -o \
   -path './target' -prune -o \
   -path './dist' -prune -o \
   -print0)

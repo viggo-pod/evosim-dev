@@ -41,8 +41,8 @@ describe("canvas exchange", () => {
     const doc = toCanvas(objects, extensions);
     assert.equal(doc.extensions, extensions);
     assert.deepEqual(doc.nodes, [
-      { id: "pay", type: "text", text: "支付", x: 12, y: 24, width: 0, height: 0 },
-      { id: "settle", type: "text", text: "结算", x: 40, y: 8, width: 0, height: 0 },
+      { id: "pay", type: "text", text: "支付", x: 12, y: 24, width: 180, height: 68 },
+      { id: "settle", type: "text", text: "结算", x: 40, y: 8, width: 180, height: 68 },
     ]);
     assert.deepEqual(doc.edges, [{ id: "rel-1", fromNode: "pay", toNode: "settle", label: "依赖" }]);
 

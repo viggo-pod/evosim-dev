@@ -86,12 +86,13 @@ function PalettePanel() {
             type="button"
             className="h-9 flex-1 rounded-lg border border-border text-sm"
             onClick={() => {
-              const doc = toCanvas(objects, { spec: "json-canvas-1.0" });
+              const state = useEvosim.getState();
+              const doc = toCanvas(objects, objects.length === state.objects.length ? state.canvasExtensions : {});
               const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
               const url = URL.createObjectURL(blob);
               const link = document.createElement("a");
               link.href = url;
-              link.download = "订单履约.canvas";
+              link.download = "evosim.canvas";
               link.click();
               URL.revokeObjectURL(url);
               togglePalette(false);
@@ -109,6 +110,10 @@ function PalettePanel() {
                 const file = event.target.files?.[0];
                 event.target.value = "";
                 if (!file) return;
+                if (file.size > 32 * 1024 * 1024) {
+                  useEvosim.setState({notice:"超过 32 MiB", paletteOpen:false});
+                  return;
+                }
                 void file.text().then((text) => {
                   importCanvas(text);
                   togglePalette(false);
@@ -131,7 +136,7 @@ function PalettePanel() {
               const url = URL.createObjectURL(blob);
               const link = document.createElement("a");
               link.href = url;
-              link.download = "订单履约.html";
+              link.download = "evosim.html";
               link.click();
               URL.revokeObjectURL(url);
               togglePalette(false);

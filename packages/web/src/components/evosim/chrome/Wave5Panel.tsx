@@ -134,6 +134,7 @@ export function Wave5Panel() {
 
 function ExternalTools() {
   const locale = useEvosim(state => state.locale);
+  const associateExternal = useEvosim(state => state.associateExternal);
   const [query, setQuery] = useState("");
   const [command, setCommand] = useState<typeof CLI_COMMANDS[number]>("parse");
   const [hits, setHits] = useState<ExternalHit[]>([]);
@@ -194,6 +195,10 @@ function ExternalTools() {
       <p role="status" className="mt-2">{message}</p>
       {hits.map((hit, i) => (
         <article key={i} className="mt-2 break-words">
+          <button type="button" className="rounded-lg border border-border px-2 py-1 text-primary"
+            onClick={() => associateExternal(hit.text)}>
+            {locale === "zh" ? "关联图谱" : "Link to graph"}
+          </button>
           <p>{hit.text}</p>
           {hit.citations.map((source, j) => <p key={j} className="text-xs text-muted">{source}</p>)}
         </article>

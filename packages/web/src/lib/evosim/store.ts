@@ -12,7 +12,7 @@ import {
   runAcceptance,
   validateObject,
 } from "@/lib/evosim/engine";
-import { fromCanvas } from "@/lib/evosim/engine/canvasExchange";
+import { fromCanvas, materializeCanvas, type CanvasDocument } from "@/lib/evosim/engine/canvasExchange";
 import { searchHybrid, type Doc } from "@/lib/evosim/engine/hybrid";
 import { highlightThrough, relationHops } from "@/lib/evosim/engine/hops";
 import { applyCloseGap } from "@/lib/evosim/engine/wave4";
@@ -48,7 +48,7 @@ function diagnose(objects: OntologyObject[]): Diagnostic[] {
   return objects.flatMap((object) => validateObject(object, objects));
 }
 
-const initialObjects = recompute(ORDER_OBJECTS);
+const initialObjects = recompute(ORDER_OBJECTS).map((item, i) => ({ ...item, x: (i % 3) * 224, y: Math.floor(i / 3) * 110 }));
 
 const windowId = typeof location === "undefined" ? null : readWindowId(location.search);
 const storageKey = windowId ? `evosim.tabs.${windowId}` : "evosim.tabs";
@@ -76,6 +76,8 @@ const initialActive = popped?.id ?? savedTabs?.activeTabId ?? initialTabs[0]?.id
 const initialTab = initialTabs.find((tab) => tab.id === initialActive) ?? initialTabs[0];
 
 type State = {
+  canvasExtensions: Record<string, unknown>;
+  positionsChanged: boolean;
   objects: OntologyObject[];
   tags: Record<string, string[]>;
   selectedId: string | null;
@@ -185,7 +187,7 @@ function toSearchDoc(object: OntologyObject, tags: string[]): Doc {
 
 function viewFor(objects: OntologyObject[], tags: Record<string, string[]>, query: string, role: Role) {
   const visible = visibleObjects(objects, role);
-  if (!query.trim()) return { hits: [], highlightedIds: [], highlightHops: [] as string[][], highlightStep: 0 };
+  if (!query.trim()) return { hits: [], highlightedIds: [], highlightHops: [] as string[][], highlightStep: 0, ragStatus: null };
   const found = searchHybrid(
     visible.map((object) => toSearchDoc(object, tags[object.objectId] ?? [])),
     query,
@@ -198,7 +200,7 @@ function viewFor(objects: OntologyObject[], tags: Record<string, string[]>, quer
     reason: hit.citation.locator,
   }));
   const highlightHops = relationHops(visible, hits.map((hit) => hit.objectId));
-  return { hits, highlightedIds: highlightThrough(highlightHops, 0), highlightHops, highlightStep: 0 };
+  return { hits, highlightedIds: highlightThrough(highlightHops, 0), highlightHops, highlightStep: 0, ragStatus: null };
 }
 
 let restoredTabs: WorkspaceTab[] | undefined;
@@ -234,6 +236,8 @@ export const useEvosim = create<State>((set, get) => {
     }
   }
   return {
+  canvasExtensions: {},
+  positionsChanged: false,
   objects: initialObjects,
   tags: { ...ORDER_TAGS },
   selectedId: "order-service",
@@ -246,7 +250,6 @@ export const useEvosim = create<State>((set, get) => {
   activeTabId: initialActive,
   diagnostics: diagnose(initialObjects),
   notice: null,
-  ragStatus: null,
   owlText: "",
   acceptance: [],
   filePath: "design/order-service.md",
@@ -325,6 +328,7 @@ export const useEvosim = create<State>((set, get) => {
       return;
     }
     set((state) => ({
+      positionsChanged: true,
       objects: state.objects.map((object) => (object.objectId === id ? { ...object, x, y } : object)),
     }));
   },
@@ -482,7 +486,7 @@ export const useEvosim = create<State>((set, get) => {
         result.status === "linked"
           ? `已关联 ${highlightHops[0]?.length ?? 0} 个本体对象，第 1 跳`
           : "未找到图谱关联",
-      selectedId: result.objectIds[0] ?? get().selectedId,
+      selectedId: result.objectIds[0] ?? null,
     });
   },
   advanceHighlight: () => {
@@ -540,11 +544,18 @@ export const useEvosim = create<State>((set, get) => {
       set({ notice: result.error });
       return;
     }
-    const known = new Set(visibleObjects(get().objects, get().role).map((object) => object.objectId));
-    const matched = result.ids.filter((id) => known.has(id));
-    set({
-      notice: `Canvas 校验通过，${matched.length}/${result.ids.length} 个节点能对上当前图。`,
-    });
+    const objects = materializeCanvas(parsed as CanvasDocument);
+    if (!objects || get().draftDirty) {
+      set({ notice: get().draftDirty ? "请先保存当前草稿。" : "仅支持包含有效文本节点及坐标的 Canvas。" });
+      return;
+    }
+    if (get().positionsChanged && !window.confirm(get().locale === "zh"
+      ? "导入会替换当前节点位置。继续导入？" : "Importing will replace current node positions. Continue?")) return;
+    set({ objects, tags: {}, positionsChanged: false, selectedId: null, diagnostics: [], impactIds: [], ragStatus: null,
+      wave4Open: false, wave5Open: false, owlText: "", canvasExtensions: result.extensions });
+    get().setQuery("");
+    get().setLayout("free");
+    set({ notice: `已导入 ${objects.length} 个 Canvas 节点。可拖动节点并导出保存。` });
   },
   openTab: () =>
     set((state) => {

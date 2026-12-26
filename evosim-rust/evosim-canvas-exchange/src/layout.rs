@@ -24,7 +24,7 @@ pub fn layout_editable(id: &str) -> bool {
 
 /// Switch flag only. Does not link Cytoscape.
 pub fn pick_engine(count: usize) -> &'static str {
-    if count < 1000 { "svg" } else { "cytoscape" }
+    if count < 1000 { "reactflow" } else { "cytoscape" }
 }
 
 pub fn place(layout: &str, ids: &[String]) -> Result<Vec<(String, i32, i32)>, &'static str> {
@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn engine_switches_at_one_thousand() {
-        assert_eq!(pick_engine(999), "svg");
+        assert_eq!(pick_engine(999), "reactflow");
         assert_eq!(pick_engine(1000), "cytoscape");
     }
 

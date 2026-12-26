@@ -7,6 +7,10 @@
 
 ---
 
+## 开发与验收状态
+
+[启动工作台与加载本地项目](packages/web/README.md) · [Spec2Agent 配置](docs/spec2agent.md) · [运行 E2E](scripts/e2e/README.md) · [逐项实测与待验收范围](docs/checklists/workbench-grok-review.md)。以下版本能力表描述目标范围。
+
 ## 项目定位
 
 **EvoSim（演化推演）** 是三 App 协同体系（spec2agent / EvoSim / OmniWatch）的**中台核心**，以知识图谱引擎、多 Agent 并行协同、DAG→DSL→LLM 工作流编排与本体增强生成（OAG）为底座，双模式覆盖两大核心场景：
@@ -16,7 +20,7 @@
 
 跨 App 边界约定：
 
-- **消费 [spec2agent](https://github.com/my-viggo-pod/spec2agent)**：经 F8 查询接口消费外部 RAG 知识库（EvoSim 不自建外部 RAG 引擎）；A4 通过本地适配器调度任务与 A5 接口资产导出。见[协议与配置](docs/spec2agent.md)和[Wave 验收脚本](scripts/e2e/README.md)。
+- **消费 [spec2agent](https://github.com/cycliclab/spec2agent)**：经 F8 查询接口消费外部 RAG 知识库（EvoSim 不自建外部 RAG 引擎）；A4 通过本地适配器调度任务与 A5 接口资产导出。见[协议与配置](docs/spec2agent.md)和[Wave 验收脚本](scripts/e2e/README.md)。
 - **服务 OmniWatch**：经 F4 编排服务 API 与推演模板接口（`POST /reasoning/run`）输出带强制公开引用链与 LLM-as-Judge 公信力评分的推演报告。
 
 ---

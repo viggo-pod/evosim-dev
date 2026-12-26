@@ -10,7 +10,9 @@
     "@tanstack/react-router": "^1.172.1",
     "@xyflow/react": "^13.1.0",
     "cytoscape": "^3.35.1",
+    "fflate": "0.8.4",
     "lucide-react": "^1.96.0",
+    "pdf-lib": "1.17.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zustand": "^5.1.1"

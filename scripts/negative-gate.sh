@@ -97,10 +97,10 @@ fi
 
 set +e
 if command -v cargo-deny >/dev/null 2>&1; then
-  deny_out="$(cargo-deny --manifest-path evosim-rust/Cargo.toml --all-features --config "${tmpcfg}" check 2>&1)"
+  deny_out="$(cargo-deny --manifest-path evosim-rust/Cargo.toml --locked --target "$(rustc -vV | sed -n 's/^host: //p')" --all-features --config "${tmpcfg}" check bans 2>&1)"
   deny_code=$?
 else
-  deny_out="$(cargo deny --manifest-path evosim-rust/Cargo.toml --all-features --config "${tmpcfg}" check 2>&1)"
+  deny_out="$(cargo deny --manifest-path evosim-rust/Cargo.toml --locked --target "$(rustc -vV | sed -n 's/^host: //p')" --all-features --config "${tmpcfg}" check bans 2>&1)"
   deny_code=$?
 fi
 set -e
@@ -108,7 +108,7 @@ set -e
 rm -f -- "${tmpcfg}"
 tmpcfg=""
 
-if [[ "${deny_code}" -eq 0 ]] || printf '%s\n' "${deny_out}" | grep -q "unexpected argument"; then
+if [[ "${deny_code}" -eq 0 ]] || ! grep -Eq 'error\[banned\].*serde_json' <<<"${deny_out}"; then
   printf 'negative-deny: expected a ban failure, got %s\n%s\n' "${deny_code}" "${deny_out}"
   exit 1
 fi

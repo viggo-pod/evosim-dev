@@ -1,6 +1,10 @@
 //! Thin HTTP shell. It listens only after the MCP bind policy allows the address.
 
+#[cfg(unix)]
+mod project;
+mod workflow;
 mod review;
+mod model;
 mod spec2agent;
 
 use std::sync::Arc;
@@ -152,6 +156,8 @@ pub async fn listen(bind: &str) -> Result<(), String> {
         }
         None => router(),
     };
+    #[cfg(unix)]
+    let app = app.merge(project::router().map_err(|e| e.to_string())?);
     axum::serve(listener, app).await.map_err(|error| error.to_string())
 }
 
@@ -162,6 +168,8 @@ fn session_router(store: Store) -> Router {
         .route("/db/session/load", post(db_session_load));
     if std::env::var("EVOSIM_LOCAL_WORKFLOWS").as_deref() == Ok("1") {
         routes = routes
+            .route("/workflow/{id}/start", post(workflow::start))
+            .route("/workflow/{id}/resume", post(workflow::resume))
             .route("/db/run", post(db_run))
             .route("/db/run/interrupt", post(db_interrupt))
             .route("/db/run/resume", post(db_resume));
@@ -600,6 +608,7 @@ async fn reasoning_run(Json(body): Json<Value>) -> impl IntoResponse {
             items
                 .iter()
                 .filter_map(|item| {
+                    doc_access(item)?;
                     Some(CitedSource {
                         text: item.get("text").and_then(Value::as_str)?.to_string(),
                         domain: item.get("domain").and_then(Value::as_str)?.to_string(),
@@ -841,6 +850,7 @@ fn workflow_response(workflow_id: Option<&str>, body: &Value) -> axum::response:
             items
                 .iter()
                 .filter_map(|item| {
+                    doc_access(item)?;
                     Some((
                         item.get("id").and_then(Value::as_str)?.to_string(),
                         item.get("text").and_then(Value::as_str)?.to_string(),
@@ -1182,21 +1192,19 @@ async fn auth_fence(Json(body): Json<Value>) -> impl IntoResponse {
 
 async fn action_impact(Json(body): Json<Value>) -> impl IntoResponse {
     let origin = body.get("origin").and_then(Value::as_str).unwrap_or("");
-    let owned = body
-        .get("edges")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| {
-                    let from = item.get("from").and_then(Value::as_str)?.to_string();
-                    let to = item.get("to").and_then(Value::as_str)?.to_string();
-                    let weight = item.get("weight").and_then(Value::as_i64).unwrap_or(0);
-                    Some((from, to, weight))
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let invalid = || (StatusCode::BAD_REQUEST, Json(json!({"ok":false,"reason":"起点、边或模型参数无效"}))).into_response();
+    if origin.trim().is_empty() || origin.len()>256 || !matches!(body.get("backend"),None|Some(Value::String(_))) {
+        return invalid();
+    }
+    let backend=body["backend"].as_str().unwrap_or("rules");
+    if !matches!(backend,"rules"|"ollama"){return invalid()}
+    let Some(items)=body["edges"].as_array().filter(|v|v.len()<=20000) else{return invalid()};
+    let Some(owned)=items.iter().map(|edge|{
+        doc_access(edge)?;
+        let id=|key:&str| edge[key].as_str().filter(|s|!s.trim().is_empty()&&s.len()<=256).map(str::to_owned);
+        let weight=match edge.get("weight"){Some(v)=>v.as_i64()?,None=>0};
+        Some((id("from")?,id("to")?,weight))
+    }).collect::<Option<Vec<_>>>() else{return invalid()};
     let edges = owned
         .iter()
         .map(|(from, to, weight)| WeightedEdge { from: from.as_str(), to: to.as_str(), weight: *weight })
@@ -1212,11 +1220,19 @@ async fn action_impact(Json(body): Json<Value>) -> impl IntoResponse {
         .iter()
         .map(|beat| json!({"step": beat.step, "id": beat.node_id, "weight": beat.weight}))
         .collect::<Vec<_>>();
-    (
-        StatusCode::OK,
-        Json(json!({"ok": true, "empty": beats.is_empty(), "hits": hits, "beats": beats})),
-    )
-        .into_response()
+    let mut result=json!({"ok":true,"empty":beats.is_empty(),"hits":hits,"beats":beats,"backend":"rules"});
+    if beats.is_empty(){
+        result["note"]=json!("无可传播影响路径");
+        result["evidence_refs"]=json!([format!("object:{origin}")]);
+    } else if backend=="ollama" {
+        if report.weights.len()>256 {return invalid()}
+        let ids=std::iter::once(origin).chain(report.weights.iter().map(|(id,_)|id.as_str())).collect::<Vec<_>>();
+        match model::explain(json!({"origin":origin,"hits":hits}),&ids,false).await {
+            Ok(note)=>for key in ["note","evidence_refs","backend","model"]{result[key]=note[key].clone()},
+            Err(err)=>return err.into_response(),
+        }
+    }
+    Json(result).into_response()
 }
 
 async fn action_submit(Json(body): Json<Value>) -> impl IntoResponse {
@@ -1244,7 +1260,7 @@ fn doc_json(doc: &Doc) -> Value {
         "domain":doc.domain,"revision":doc.revision})
 }
 
-fn doc_from(value: &Value) -> Option<Doc> {
+fn doc_access(value: &Value) -> Option<Access> {
     // 兼容不带元数据的本地示例。显式密级无效或超出可见范围时拒绝纳入工作集。
     let access = match value.get("governance") {
         Some(meta) => Some(meta.get("accessLevel")?),
@@ -1258,6 +1274,11 @@ fn doc_from(value: &Value) -> Option<Doc> {
             _ => return None,
         },
     };
+    Some(access)
+}
+
+fn doc_from(value: &Value) -> Option<Doc> {
+    let access = doc_access(value)?;
     Some(Doc {
         id: value.get("id").and_then(Value::as_str)?.to_string(),
         title: value.get("title").and_then(Value::as_str)?.to_string(),
@@ -1617,7 +1638,7 @@ mod tests {
         assert!(free.contains("200"), "{free}");
         assert!(free.contains("\"ok\":true"), "{free}");
         assert!(free.contains("\"editable\":true"), "{free}");
-        assert!(free.contains("\"engine\":\"svg\""), "{free}");
+        assert!(free.contains("\"engine\":\"reactflow\""), "{free}");
         assert!(free.contains("\"id\":\"a\""), "{free}");
         assert!(free.contains("\"x\":0"), "{free}");
         assert!(free.contains("\"y\":0"), "{free}");

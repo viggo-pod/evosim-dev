@@ -1,4 +1,4 @@
-//! 无状态规则评审。输入只来自当前请求，不读取数据库或模型凭据。
+//! 无状态评审。只有明确指定 ollama 的双对象比较才调用本地模型。
 use axum::{http::StatusCode, routing::post, Json, Router};
 use evosim_actions::{extract_btw, suggest, SuggestionNode};
 use evosim_judge::{judge_t1, judge_t3, Subject};
@@ -86,10 +86,12 @@ async fn suggestions(Json(input): Json<Graph>) -> Result<Json<Value>, Invalid> {
 
 #[derive(Deserialize)]
 struct Review {
+    backend: Option<String>,
     subjects: Vec<Candidate>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Candidate {
     id: String,
     title: String,
@@ -126,6 +128,21 @@ async fn evaluate(Json(input): Json<Review>) -> Result<Json<Value>, Invalid> {
             targets: item.targets,
             source: item.source.filter(|path| !path.trim().is_empty()),
         });
+    }
+    if input.backend.as_deref() == Some("ollama") {
+        if all.len() != 2 {
+            return Err(invalid());
+        }
+        let subjects = all
+            .iter()
+            .map(|s| json!({"id":s.id,"title":s.title,"summary":s.summary,"source":s.source}))
+            .collect::<Vec<_>>();
+        return super::model::explain(json!(subjects), &[&all[0].id, &all[1].id], true)
+            .await
+            .map(Json);
+    }
+    if input.backend.as_deref().is_some_and(|name| name != "rules") {
+        return Err(invalid());
     }
     let report = match all.as_slice() {
         [single] => judge_t1(single, &all),

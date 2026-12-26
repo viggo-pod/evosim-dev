@@ -1,6 +1,6 @@
 # Proposal: 05-evolution-roles-bridge-plugins-and-memory
 
-外部集成目标为 [spec2agent](https://github.com/my-viggo-pod/spec2agent)。复用策略为 Design Reference，不复制源码。上游提交、许可及原生命令映射为 TBD。任务标识与套接字消息遵循 [EvoSim 侧协议](../../../docs/spec2agent.md)。
+外部集成目标为 [spec2agent](https://github.com/cycliclab/spec2agent)。复用策略为 NPM/Cargo Dependency，以独立 CLI 方式调用 MIT 许可的 0.1.0 快照，不复制源码。上游 Git Commit 为 TBD，上传包未提供提交信息，快照 SHA-256 和命令映射见接入说明。任务标识与套接字消息遵循 [EvoSim 侧协议](../../../docs/spec2agent.md)。
 
 ## Why
 

@@ -724,3 +724,6 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(unix)]
+pub mod project;

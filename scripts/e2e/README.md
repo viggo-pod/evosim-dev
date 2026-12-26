@@ -4,30 +4,31 @@
 
 ## 运行
 
-在 Linux 仓库根目录使用项目 Rust 工具链、Node.js、npm、Python 3、Python Playwright 与 Chromium。当前云端已安装依赖。
+云端已经构建上传包，以下命令按顺序运行。主套件构建服务、evosim-agent 与 Web，随后实机套件复用这些产物。
 
 ```bash
-source /workspace/evosim-dev.sh
-CHROMIUM_PATH=/usr/bin/chromium bash scripts/e2e/run.sh
+source /workspace/spec2agent-env.sh
+bash scripts/e2e/run.sh
+python3 -B scripts/e2e/spec2agent_live.py
 ```
 
-其他环境先安装 Web 锁定依赖和浏览器。使用 Playwright 管理的 Chromium 时可省略 CHROMIUM_PATH。
+新环境需要 Linux、Rust 1.95、CMake、protoc、Git、Node.js 24、Python 3.11+。在仓库根目录使用虚拟环境安装依赖。可通过 CHROMIUM_PATH 指定系统 Chromium。Docker 用例需要运行中的 Docker 与 busybox:1.37.0 镜像。
 
 ```bash
+npm ci
 npm ci --prefix packages/web
-python3 -m pip install playwright
+python3 -m pip install playwright pytest jsonschema
 python3 -m playwright install chromium
 bash scripts/e2e/run.sh
+# 单独解压上传包，将 SPEC2AGENT_HOME 指向含 bin/spec2agent 的绝对目录
+(cd "$SPEC2AGENT_HOME" && npm ci --ignore-scripts && node_modules/.bin/tsc -p tsconfig.json)
+python3 -B scripts/e2e/spec2agent_live.py
 ```
 
-入口构建调试版 evosim-server 和 Web 生产包。已有最新构建时可直接运行 Python，或按 unittest 方法名筛选场景。
-
-```bash
-CHROMIUM_PATH=/usr/bin/chromium python3 scripts/e2e/waves.py Waves.test_tc09_contract Waves.test_tc14_queue Waves.test_tc15_interfaces
-```
+已有最新构建时，可单独运行 `python3 scripts/e2e/waves.py Waves.test_tc04_disk` 或 `python3 scripts/e2e/spec2agent_live.py test_tc09_quota_browser`。
 
 ## 验证范围
 
-- 24 个分项场景对应清单中的 23 个编号。多数经 HTTP 调用 Rust，TC-22 与 TC-27 启动 Vite 和 Chromium。TC-09 分别覆盖离线与适配器响应。
-- 每项使用回环端口和临时目录。测试覆盖服务重启、SQLite 会话与工作流恢复。测试进程设置 EVOSIM_SESSION_DB 和 EVOSIM_LOCAL_WORKFLOWS=1，仅执行本地工作流状态操作。
-- 测试移除继承的 EVOSIM_SPEC2AGENT_SOCKET，按需创建 [Unix Socket 测试替身](../../docs/spec2agent.md)。不会连接真实上游、启动 Docker 项目或调用付费模型。真实环境门禁保持未勾选。
+- [常规套件](waves.py) 包含 32 个分项，覆盖清单中 23 个编号。用临时目录、真实 Git worktree、Rust HTTP、SQLite、Chromium 测试本地行为。外部协议异常与排队使用 Unix Socket 替身。模型接口使用本地 HTTP 响应样例，不衡量模型质量。
+- [真实 CLI 套件](spec2agent_live.py) 有六项，经过独立构建的上游程序，覆盖同库分域和独立双库检索、关联图谱与逐跳高亮、引用校验、额度降级、任务、生成契约测试和容器接口资产。嵌入端点在本地模拟 429，Docker 容器仅提供样例规范。详见[接入说明](../../docs/spec2agent.md)。
+- CI 执行常规套件。依赖上传包的 CLI 套件单独运行。清单中的完整交付条件见[实测矩阵](../../docs/checklists/workbench-grok-review.md)。

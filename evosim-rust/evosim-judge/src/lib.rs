@@ -65,13 +65,16 @@ pub fn check_answers(answer: &[(&str, f64)], expected: &[&str]) -> Result<(), &'
     let mut wanted = expected.to_vec();
     keys.sort_unstable();
     wanted.sort_unstable();
-    if keys != wanted {
+    if keys != wanted || keys.is_empty() || keys.windows(2).any(|pair| pair[0] == pair[1]) {
         return Err("选项键不匹配");
     }
     for (_, value) in answer {
         if !value.is_finite() || *value < 0.0 || *value > 1.0 {
             return Err("概率必须是 0 到 1 的有限数");
         }
+    }
+    if (answer.iter().map(|(_, p)| p).sum::<f64>() - 1.0).abs() > 1e-6 {
+        return Err("概率之和必须为 1");
     }
     Ok(())
 }

@@ -1,4 +1,4 @@
-const SOURCE_HREF = "https://github.com/viggo-pod/evosim-dev";
+export const SOURCE_HREF = "https://github.com/viggo-pod/evosim-dev/tree/codex/wave-spec2agent-e2e";
 
 const ATTRIBUTION =
   "Spacedrive Copyright 2026 Spacedrive Technology Inc., Apache-2.0; knovum Copyright (c) 2026 Zan, MIT; mind-map Copyright (c) 2021-2023 The MindMap Team, MIT; TagSpaces Authors MIT packages only.";

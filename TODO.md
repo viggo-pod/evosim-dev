@@ -20,7 +20,7 @@
 
 ## 归档判定（2026-12-24）
 
-五个 OpenSpec Change 均不可归档。结构校验与产品功能验收分别记录。`openspec/specs/` 尚未同步 capability 规格。判定记录见 [openspec/changes/archive/README.md](openspec/changes/archive/README.md)。下面各 Wave 的「评审回填」是对照清单后仍未闭合的增量，不把已有内核行为勾成完成。
+[本地逐项核验记录](docs/checklists/workbench-grok-review.md)涵盖 Wave 0–5。五个 OpenSpec Change 均不可归档。结构校验与产品功能验收分别记录。`openspec/specs/` 尚未同步 capability 规格。判定记录见 [openspec/changes/archive/README.md](openspec/changes/archive/README.md)。下面各 Wave 的「评审回填」是对照清单后仍未闭合的增量，不把已有内核行为勾成完成。
 
 ---
 
@@ -33,12 +33,12 @@
   - 落盘仓库根 `LICENSE`（AGPL-3.0）、`NOTICE`（完整传播 `spacedrive/NOTICE` 文本）、`THIRD_PARTY_LICENSES/`（`knovum-MIT.txt`、`spacedrive-Apache-2.0.txt`、`mind-map-MIT.txt`、`tagspaces-AGPL-3.0.txt`、`tagspaces-MIT-packages.txt`）。
   - 在 CI 中配置静态扫描门禁，拦截任何 `tagspacespro/`、`@tagspacespro/tagspacespro`、`@tagspacespro/extensions`、`@tagspaces/tagspaces-pro-*`、`src/renderer/pro/index.ts`、`src/renderer/services/iap.ts`、`Pro.Perspectives`、`Pro.contextProviders`、`Pro.UI`、`Pro.exportAsCsv` 引用，并沿用 `knovum/deny.toml` 范式启用 `cargo-deny`。
   - 核验锚点：`tagspaces`: `LICENSING.md:L19-L51,L85-L91`, `package.json:L207-L209`, `release/app/package.json:L25-L27`；`spacedrive`: `NOTICE`；`knovum`: `LICENSE` (`d9e0bf1`)；`mind-map`: `LICENSE` (`5ee941d`)。
-- [ ] `W0-02` `[P0]` **OpenSpec 5 大 Change 与 15 个 Capability 严格校验闭环** · `Change: 01..05` · `ADR: ADR-0001..0008` · `Feature: All` · `Depends: -`
+- [x] `W0-02` `[P0]` **OpenSpec 5 大 Change 与 15 个 Capability 严格校验闭环** · `Change: 01..05` · `ADR: ADR-0001..0008` · `Feature: All` · `Depends: -`
   - 完成全部 5 个 Change（`01-foundation-ontology-vdfs-and-tags` 至 `05-evolution-roles-bridge-plugins-and-memory`）四件套（`proposal.md`、`specs/*/spec.md`、`design.md`、`tasks.md`）并执行 `openspec validate --all --strict` 零错误通过。
-- [ ] `W0-03` `[P0]` **零 Tauri 10-Crate Rust Workspace 与版本代差统一初始化** · `ADR: ADR-0002` · `Feature: Platform` · `Depends: W0-01`
-  - 创建 `evosim-rust/` Workspace（MSRV `1.95`），统一锁定 `sqlx 0.9`（弃用 `spacedrive` 的 `sqlx 0.8` + `sea-orm`）、`axum 0.8` + `rmcp 3.9`（升级 `spacedrive` `axum 0.7.9`）、`lancedb 0.42` + `arrow 59`（升级 `spacedrive` `lancedb 0.15` + `arrow 53.3`）、`ts-rs 12` + `schemars 1.2`（替代 `spacedrive` `specta`），引入 `blake3 1.5.5`、`globset 0.4.15`、`same-file`、`sha2`、`jsonschema 0.58.6`、`tokio-util`。
+- [x] `W0-03` `[P0]` **零 Tauri 10-Crate Rust Workspace 与版本代差统一初始化** · `ADR: ADR-0002` · `Feature: Platform` · `Depends: W0-01`
+  - 创建 `evosim-rust/` Workspace（MSRV `1.95`），统一锁定 `sqlx 0.9`（弃用 `spacedrive` 的 `sqlx 0.8` + `sea-orm`）、`axum 0.8` + `rmcp 3.9`（升级 `spacedrive` `axum 0.7.9`）、`lancedb 0.42` + `arrow 59`（升级 `spacedrive` `lancedb 0.15` + `arrow 53.3`）、`ts-rs 12` + `schemars 1.2`（替代 `spacedrive` `specta`），引入 `blake3 1.8.5`（满足 Lance 15 的最低版本）、`globset 0.4.15`、`same-file`、`sha2`、`jsonschema 0.58.6`、`tokio-util`。
   - 预创建全部 10 个零 Tauri crate：`evosim-content-id`、`evosim-fs-guard`、`evosim-auth`、`evosim-storage-sqlite`、`evosim-vector-index`、`evosim-search`、`evosim-canvas-exchange`、`evosim-actions`、`evosim-judge`、`evosim-mcp-gateway`。
-- [ ] `W0-04` `[P0]` **React + TypeScript 前端工程与 AGPL 隔离目录初始化** · `ADR: ADR-0001, ADR-0002` · `Feature: Platform` · `Depends: W0-01`
+- [x] `W0-04` `[P0]` **React + TypeScript 前端工程与 AGPL 隔离目录初始化** · `ADR: ADR-0001, ADR-0002` · `Feature: Platform` · `Depends: W0-01`
   - 建立 `packages/web/`（React + TypeScript + `@xyflow/react`）与清晰许可边界目录 `packages/web/src/vendor-agpl/tagspaces-core/`（隔离 AGPL-3.0 移植源码）与 `packages/web/src/vendor-mit/mind-map/`。
   - 安装经核验的 MIT 包 `@tagspaces/tagspaces-common@4.8.9`、`@tagspaces/tagspaces-search@4.9.3`，并在前端「关于 / 设置」页挂接 AGPL-3.0 §13 `Corresponding Source` 源码获取入口。
 - [ ] `W0-05` `[P1]` **2.x 四项策略扩展接口契约冻结** · `Change: 02, 04, 05` · `ADR: ADR-0002, ADR-0008` · `Feature: F9, F3, F5, F4, C1` · `Depends: W0-03, W0-04`
@@ -81,7 +81,7 @@
 
 - [ ] `W1-R1` RDF 往返只接受本仓库写出的子集。任意 RDF/XML 会得到「无法解析」。这不是通用 OWL 解析器。
 - [x] `W1-R2` 标签库按契约重写，不是 `taglibrary-utils.ts` 原文。`MAC_XATTR` 标为「未接入」，不调用 macOS `xattr`。
-- [x] `W1-R3` 搜索先点亮命中节点，侧栏「下一跳」沿关系往下走。无关联不点亮。
+- [x] `W1-R3` 搜索与 Spec2Agent 外部命中支持关联可见节点，侧栏「下一跳」沿关系扩展。无关联时清除高亮并提示。
 - [x] `W1-R4` `rebind_chunk` 在整文件哈希不变时保留文本块或代码块跨度。
 
 ---
@@ -112,8 +112,8 @@
 
 ### 评审回填（未闭合）
 
-- [x] `W2-R1` 节点数达到 1000 时加载 Cytoscape.js。无头实例保持缩放、平移和选中。画布选中变化不再重置平移。
-- [ ] `W2-R2` `POST /search/sync` 用目录快照差异更新内存文档。嵌入缓存仍是进程内存，不是 LanceDB。没有 inotify 常驻监听。
+- [x] `W2-R1` ReactFlow 支持小图，节点数达到 1000 时切换 Cytoscape.js。自由布局支持拖动。项目加载后按规模和连边推荐初始布局。
+- [ ] `W2-R2` 项目每 500ms 轮询，按文件元数据复用未变正文，变更后重建图视图。问号查询使用 hash-32 和进程内 LRU，仍需接入真实嵌入及 LanceDB 增量持久化。
 - [x] `W2-R3` 浏览器通过 `POST /db/session` 与 `POST /db/session/load` 读写 `workspace_sessions`。服务不在时退回 `sessionStorage`。
 - [x] `W2-R4` 未固定标签用 `window.open` 拆到新浏览器窗口。固定标签拆不出去。这不是独立桌面壳。
 
@@ -149,7 +149,7 @@
 
 ### 评审回填（未闭合）
 
-- [x] `W3-R1` 冲突副本写入 `merge-queue.json`。`open_worktree` 在 `worktrees/<agent>/` 建目录。不调用 git。
+- [x] `W3-R1` 原有 open_worktree 提供目录隔离。独立 evosim-agent 调用 git worktree，持有子树锁并检查 merge-queue.json。该工具仅运行受信命令。
 - [x] `W3-R2` 审计写入失败时 `authorize_write` 返回 `AuditFailed`，已认证请求不再继续。
 - [ ] `W3-R3` `issue_token` / `accept_issued` 能签发并校验本地令牌。没有 OAuth 发牌服务器，也没有对外监听套接字。
 - [x] `W3-R4` `submit_steps(true)` 依次执行影响范围、结构校验、缺口分析、变化总结、联动报告。结构不合法时一步都不跑。
@@ -184,10 +184,10 @@
 
 ### 评审回填（未闭合）
 
-- [ ] `W4-R1` 调用方给出向量时，T2 按余弦重排。没有向量时仍是规则分。没有语言模型。
+- [ ] `W4-R1` T2 可用调用方向量重排。模型评审及影响解释已接 Ollama 回环协议，已验证异常与引用约束，待真实模型推理。
 - [x] `W4-R2` `/impact` 返回节拍。孤立起点返回 `empty`。面板「下一拍」逐个点亮下游节点。
 - [x] `W4-R3` 处理建议会把 `assignedTo`、`priority`、`dueDate` 写回本体。
-- [ ] `W4-R4` `POST /reasoning/run` 与 `POST /workflow/{id}/run` 已有。没有 n8n。
+- [ ] `W4-R4` 已验证 /workflow/{id}/start、resume、run 和 /reasoning/run。SQLite 记录步骤结果，恢复时跳过已执行步骤。待接入 n8n 和远程副作用去重。
 
 ---
 
@@ -218,11 +218,12 @@
 
 - [x] `W5-01` 七项前置校验逐项拒绝，行业包返回工作区归属及只读标记。
 - [x] `W5-02` EvoSim 侧检索引用校验、任务串行调度、接口资产预检与重试。测试替身仅在 Unix Socket 边界使用。
-- [ ] `W5-02` 核对 [spec2agent](https://github.com/my-viggo-pod/spec2agent) 真实入口、任务映射、授权和引用格式；接通容器并核对导出文件。
+- [x] `W5-02` 用上传的 [Spec2Agent](docs/spec2agent.md) 0.1.0 验证 CLI、引用、任务映射、Docker 运行状态与四类接口文件。
+- [ ] `W5-02` 多用户授权、真实业务部署、跨节点调度、完整 result/ 代码包及签名分批下载。
 - [x] `W5-05` 每个验收编号至少有一个可运行的分项脚本，先写脚本再执行端到端集成测试。
 
 ### 评审回填（未闭合）
 
-- [ ] `W5-R1` 阶段三门禁、外部检索、组件草稿和品牌词检查已有内核入口。外部检索、任务调度与接口导出已有本地 Unix Socket 客户端，spec2agent 原生协议和实际产物待核验。下载地址不是签名 URL。生图仍不产生像素。
+- [ ] `W5-R1` 阶段三门禁、组件草稿和品牌词检查有内核入口。Spec2Agent CLI 已接入，完整行业项目生成与部署仍待实现。
 - [x] `W5-R2` `POST /strategy/resolve` 可以换成 hierarchy、reverse、plan-only、code。未知 id 返回错误，不回退到默认实现。
-- [ ] `W5-R3` 23 个编号已对应[分项 E2E 脚本](scripts/e2e/waves.py)。完整验收仍缺少[功能矩阵](docs/checklists/workbench-grok-review.md)列出的真实模型、外部服务与部署验证。
+- [ ] `W5-R3` 23 个编号已有[分项脚本](scripts/e2e/README.md)。真实模型、插件、授权、部署和发布验收仍见[实测矩阵](docs/checklists/workbench-grok-review.md)。

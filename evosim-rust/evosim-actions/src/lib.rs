@@ -177,30 +177,35 @@ pub fn run_typed(steps: &[TypedStep], allowed_roots: &[&str], docs: &[(&str, &st
     let mut outputs = Vec::new();
     for id in order {
         let step = steps.iter().find(|step| step.id == id).ok_or("缺少依赖")?;
-        let (status, detail) = match step.kind.as_str() {
-            "llm" => ("degraded", "未加载语言模型".to_string()),
-            "retrieve" => {
-                let hits = docs
-                    .iter()
-                    .filter(|(_, text)| text.contains(step.id.as_str()))
-                    .map(|(doc_id, _)| (*doc_id).to_string())
-                    .collect::<Vec<_>>();
-                ("done", hits.join(","))
-            }
-            "tool" => ("refused", "工具未注册".to_string()),
-            "condition" => {
-                if step.needs.is_empty() {
-                    ("refused", "条件缺少依赖".to_string())
-                } else {
-                    ("done", step.needs.join(","))
-                }
-            }
-            "code" => ("refused", "拒绝执行任意代码".to_string()),
-            _ => return Err("未知步骤类型"),
-        };
-        outputs.push(StepOutput { id: step.id.clone(), kind: step.kind.clone(), status, detail });
+        outputs.push(run_step(step, docs)?);
     }
     Ok(outputs)
+}
+
+/// 仅在调用方已完成拓扑检查后执行单步，不重放已保存步骤。
+pub fn run_step(step: &TypedStep, docs: &[(&str, &str)]) -> Result<StepOutput, &'static str> {
+    let (status, detail) = match step.kind.as_str() {
+        "llm" => ("degraded", "未加载语言模型".to_string()),
+        "retrieve" => {
+            let hits = docs
+                .iter()
+                .filter(|(_, text)| text.contains(step.id.as_str()))
+                .map(|(doc_id, _)| (*doc_id).to_string())
+                .collect::<Vec<_>>();
+            ("done", hits.join(","))
+        }
+        "tool" => ("refused", "工具未注册".to_string()),
+        "condition" => {
+            if step.needs.is_empty() {
+                ("refused", "条件缺少依赖".to_string())
+            } else {
+                ("done", step.needs.join(","))
+            }
+        }
+        "code" => ("refused", "拒绝执行任意代码".to_string()),
+        _ => return Err("未知步骤类型"),
+    };
+    Ok(StepOutput { id: step.id.clone(), kind: step.kind.clone(), status, detail })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -298,37 +303,44 @@ pub fn impact(edges: &[WeightedEdge<'_>], origin: &str) -> Impact {
         return Impact { weights: Vec::new(), beats: Vec::new() };
     }
 
-    let mut best: HashMap<&str, i64> = HashMap::from([(origin, 0)]);
-    let mut seen = HashSet::from([origin]);
+    // 先固定最短跳数回放顺序。汇合节点须等待所有可达前驱提供权重。
+    for targets in outgoing.values_mut() {
+        targets.sort_unstable();
+    }
+    let mut degree = HashMap::from([(origin, 0usize)]);
     let mut queue = VecDeque::from([origin]);
-    let mut beats: Vec<ImpactBeat> = Vec::new();
-    let mut beat_index: HashMap<&str, usize> = HashMap::new();
+    let mut order = vec![];
     while let Some(node) = queue.pop_front() {
-        let base = best[&node];
-        let Some(next) = outgoing.get(node) else { continue };
-        for &(to, weight) in next {
-            let candidate = base.saturating_add(weight);
-            match best.get_mut(to) {
-                Some(prev) if candidate > *prev => {
-                    *prev = candidate;
-                    if let Some(&index) = beat_index.get(to) {
-                        beats[index].weight = candidate;
-                    }
-                }
-                Some(_) => {}
-                None => {
-                    best.insert(to, candidate);
-                }
-            }
-            if seen.insert(to) {
-                let step = beats.len() + 1;
-                beat_index.insert(to, beats.len());
-                beats.push(ImpactBeat { step, node_id: to.to_string(), weight: candidate });
-                queue.push_back(to);
-            }
+        order.push(node);
+        for &(to, _) in outgoing.get(node).into_iter().flatten() {
+            let count = degree.entry(to).or_insert_with(|| { queue.push_back(to); 0 });
+            *count += 1;
         }
     }
-
+    let mut best = HashMap::from([(origin, 0i64)]);
+    let mut pending = std::collections::BTreeSet::from([origin]);
+    let mut cursor = 0;
+    let mut settled = HashSet::new();
+    while settled.len() < order.len() {
+        // 有环时从首个已触达但尚未结算的节点切开回边，禁止重复叠加。
+        let node = pending.pop_first().unwrap_or_else(|| {
+            while settled.contains(order[cursor]) { cursor += 1; }
+            order[cursor]
+        });
+        settled.insert(node);
+        let base = best[node];
+        for &(to, weight) in outgoing.get(node).into_iter().flatten() {
+            if settled.contains(to) { continue; }
+            let score = best.entry(to).or_insert(0);
+            *score = (*score).max(base.saturating_add(weight));
+            let count = degree.get_mut(to).unwrap();
+            *count -= 1;
+            if *count == 0 { pending.insert(to); }
+        }
+    }
+    let beats = order.into_iter().enumerate().skip(1).map(|(step, id)| {
+        ImpactBeat { step, node_id: id.to_owned(), weight: best[id] }
+    }).collect();
     let mut weights: Vec<(String, i64)> = best
         .into_iter()
         .filter(|(id, _)| *id != origin)
@@ -535,13 +547,13 @@ mod tests {
             WeightedEdge { from: "c", to: "b", weight: 50 },
         ];
         let later_impact = impact(&later, "a");
-        assert_eq!(later_impact.weights, vec![("b".into(), 51), ("c".into(), 1), ("d".into(), 2)]);
+        assert_eq!(later_impact.weights, vec![("b".into(), 51), ("c".into(), 1), ("d".into(), 52)]);
         assert_eq!(
             later_impact.beats,
             vec![
                 ImpactBeat { step: 1, node_id: "b".into(), weight: 51 },
                 ImpactBeat { step: 2, node_id: "c".into(), weight: 1 },
-                ImpactBeat { step: 3, node_id: "d".into(), weight: 2 },
+                ImpactBeat { step: 3, node_id: "d".into(), weight: 52 },
             ]
         );
 

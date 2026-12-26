@@ -122,7 +122,7 @@ export function EngineSheet() {
         <span>{password.length === 0 ? "" : passphraseOk(password) ? "可用" : "太弱"}</span>
       </label>
       <p className="mt-2 text-sm text-muted">
-        图引擎 {pickEngine(objects.length) === "svg" ? "SVG" : "Cytoscape"} · 满 1000 节点切换
+        图引擎 {pickEngine(objects.length) === "reactflow" ? "ReactFlow" : "Cytoscape"} · 满 1000 节点切换
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
         <button

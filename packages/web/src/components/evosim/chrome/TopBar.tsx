@@ -1,6 +1,7 @@
 import { ChevronRight, Folder, Info, Monitor, Moon, Search, Sun } from "lucide-react";
 import { useEffect, useState } from "react";
 import { t, type Locale, type ThemeMode } from "@/lib/evosim/i18n";
+import { readProject } from "@/lib/evosim/project";
 import { useEvosim } from "@/lib/evosim/store";
 
 function isTypingTarget(target: EventTarget | null) {
@@ -16,6 +17,34 @@ export function TopBar() {
   const themeMode = useEvosim((state) => state.themeMode);
   const setLocale = useEvosim((state) => state.setLocale);
   const setThemeMode = useEvosim((state) => state.setThemeMode);
+  const [busy, setBusy] = useState(false);
+  const loaded = useEvosim(state => state.objects[0]?.sources[0]?.kind === "Markdown");
+  const canvas = useEvosim(state => !!state.objects[0]?.canvasSize);
+  const projectName = canvas ? "Canvas" : loaded ? (locale === "zh" ? "本地项目" : "Local project") : t(locale, "project");
+  async function loadProject() {
+    setBusy(true);
+    try {
+      const before = useEvosim.getState();
+      const { objects, tags, layout } = await readProject();
+      if (!objects.length) throw new Error("empty");
+      const api = useEvosim.getState();
+      if (before.objects !== api.objects || api.draftDirty) {
+        useEvosim.setState({ notice: "存在未提交的编辑，请先保存。" });
+        return;
+      }
+      if (api.positionsChanged && !window.confirm(locale === "zh"
+        ? "加载项目会替换当前节点位置。继续加载？" : "Loading will replace current node positions. Continue?")) return;
+      useEvosim.setState({ objects, tags, positionsChanged: false, canvasExtensions: {}, selectedId: null, impactIds: [], diagnostics: [], ragStatus: null,
+        owlText: "", wave4Open: false, wave5Open: false });
+      api.setQuery("");
+      api.setLayout(layout);
+      useEvosim.setState({ notice: locale === "zh" ? `已加载 ${objects.length} 个节点，重新加载可更新索引视图。` : `Loaded ${objects.length} nodes. Reload to refresh.` });
+    } catch {
+      useEvosim.setState({ notice: locale === "zh" ? "未找到项目文档，请检查服务端项目目录与索引配置。" : "Check the project directory and index settings." });
+    } finally {
+      setBusy(false);
+    }
+  }
   const [info, setInfo] = useState(false);
 
   useEffect(() => {
@@ -46,11 +75,14 @@ export function TopBar() {
           <Folder className="size-4" aria-hidden />
           <span>{t(locale, "space")}</span>
           <ChevronRight className="size-3.5" aria-hidden />
-          <span className="text-fg">{t(locale, "project")}</span>
+          <span className="text-fg">{projectName}</span>
         </nav>
-        <span className="truncate text-sm text-fg sm:hidden">{t(locale, "project")}</span>
+        <span className="truncate text-sm text-fg sm:hidden">{projectName}</span>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <button type="button" disabled={busy} onClick={loadProject} className="rounded-lg border border-border px-2 py-1.5 text-sm text-fg disabled:opacity-50">
+          {locale === "zh" ? "加载项目" : "Load project"}
+        </button>
         <ThemeSwitch locale={locale} mode={themeMode} onChange={setThemeMode} />
         <LocaleSwitch locale={locale} onChange={setLocale} />
         <button

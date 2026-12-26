@@ -21,3 +21,5 @@ serde = { workspace = true }
 evosim-judge = { path = "../evosim-judge" }
 serde_json = { workspace = true }
 tokio = { workspace = true }
+evosim-content-id = { path = "../evosim-content-id" }
+reqwest = { version = "0.12", default-features = false, features = ["json"] }

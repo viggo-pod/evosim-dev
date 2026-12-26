@@ -1,3 +1,4 @@
+import { SOURCE_HREF } from "./SourceNotice";
 import { Code2, X } from "lucide-react";
 import { useState } from "react";
 import { FaceIcon, GROUP_ICON } from "@/components/evosim/face";
@@ -17,6 +18,7 @@ export function SideSearch() {
   const query = useEvosim((state) => state.query);
   const setQuery = useEvosim((state) => state.setQuery);
   const hits = useEvosim((state) => state.hits);
+  const canAdvance = useEvosim(state => state.highlightStep + 1 < state.highlightHops.length);
   const advanceHighlight = useEvosim((state) => state.advanceHighlight);
   const ragStatus = useEvosim((state) => state.ragStatus);
   const [perspective, setPerspective] = useState<"list" | "grid">("list");
@@ -69,10 +71,10 @@ export function SideSearch() {
           </button>
         ))}
       </div>
-      {query.trim() ? (
+      {query.trim() || ragStatus ? (
         <div className="flex items-center justify-between px-4 pb-2">
           <p className="text-xs text-muted">{ragStatus ?? t(locale, "lexical")}</p>
-          <button type="button" onClick={() => advanceHighlight()} className="h-7 rounded-lg px-2 text-xs text-muted hover:bg-soft">
+          <button type="button" disabled={!canAdvance} onClick={() => advanceHighlight()} className="h-7 rounded-lg px-2 text-xs text-muted hover:bg-soft">
             {locale === "en" ? "Next hop" : "下一跳"}
           </button>
         </div>
@@ -125,7 +127,7 @@ export function SideSearch() {
         </div>
         <a
           className="mt-2 inline-flex items-center gap-1 text-primary"
-          href="https://github.com/viggo-pod/evosim-dev/tree/workbench-grok"
+          href={SOURCE_HREF}
           target="_blank"
           rel="noreferrer"
         >

@@ -10,6 +10,7 @@ export default defineConfig({
   plugins: [tailwindcss()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   server: { proxy: {
+    "^/project/(graph|search)$": backend,
     "^/db/session(?:/load)?$": backend,
     "^/evolution/(external|schedule|interfaces)$": backend,
   } },
