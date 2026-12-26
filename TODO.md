@@ -149,7 +149,7 @@
 
 ### 评审回填（未闭合）
 
-- [x] `W3-R1` 原有 open_worktree 提供目录隔离。独立 evosim-agent 调用 git worktree，持有子树锁并检查 merge-queue.json。该工具仅运行受信命令。
+- [x] `W3-R1` 原有 open_worktree 提供目录隔离。独立 evosim-agent 调用 git worktree，持有子树锁并自动将未提交的路径冲突入队。支持按场景推荐、手选 CLI、模型分层、超时后两次重试及单代理降级。该工具仅运行受信命令。
 - [x] `W3-R2` 审计写入失败时 `authorize_write` 返回 `AuditFailed`，已认证请求不再继续。
 - [ ] `W3-R3` `issue_token` / `accept_issued` 能签发并校验本地令牌。没有 OAuth 发牌服务器，也没有对外监听套接字。
 - [x] `W3-R4` `submit_steps(true)` 依次执行影响范围、结构校验、缺口分析、变化总结、联动报告。结构不合法时一步都不跑。

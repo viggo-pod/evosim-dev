@@ -36,7 +36,7 @@
 
 > **编号核验说明**：`/root/codespace/docs/feature/evosim-feature-analysis.md` 验收用例表共定义 **23 项**可测试用例，编号范围为 `TC-02` 至 `TC-27`（上游基线编号刻意跳过 `TC-01`、`TC-08`、`TC-16`、`TC-21` 四个历史空位；下表 100% 全覆盖全部 23 项上游用例，禁止漏测）。
 
-勾选范围为本机单用户场景。TC-03 的性能指标覆盖本机 HTTP，TC-05 通过回环 HTTP 调用，TC-09 使用本地 429 响应，TC-14 使用单机适配器与独占目录。未勾选的项目也有分项测试，具体限制见[实测矩阵](workbench-grok-review.md)。
+勾选范围为本机单用户场景。TC-03 的性能指标覆盖本机 HTTP，TC-05 通过回环 HTTP 调用，TC-06 使用本地子进程注入 CLI 失败，TC-09 使用本地 429 响应，TC-14 使用单机适配器与独占目录。未勾选的项目也有分项测试，具体限制见[实测矩阵](workbench-grok-review.md)。
 
 | 勾选 | TC ID | 关联 Feature | 关联 OpenSpec Change | 关联 Capability | 验收操作与必达判据（Pass/Fail） |
 |---|---|---|---|---|---|
@@ -44,7 +44,7 @@
 | [x] | **TC-03** | `F3` | `02-multimodal-canvas-layout-and-search` | `semantic-hybrid-search` | 输入「战头系统」模糊查询并叠加 `type:/tag:/status:` 过滤 → 容忍拼写错误命中「战斗系统」（100 节点 `<10ms`）；过滤准确；点击结果画布平移高亮且不干扰正常拖拽缩放 |
 | [ ] | **TC-04** | `F3` | `02-multimodal-canvas-layout-and-search` | `semantic-hybrid-search` | 编辑 `gdd/*.md` / `implementation/*.md` 触发 `file-change` → 增量更新生效；重复语义查询命中 LRU 缓存（500 条 / TTL 1h）；500 节点全量重建 `<30s` |
 | [x] | **TC-05** | `F4` | `04-orchestration-simulation-and-llm-judge` | `workflow-dag-orchestration` | 执行含依赖 step 的 workflow DSL 并在中途中断后恢复 → 按依赖拓扑执行 + 编译期校验通过 + 断点续跑成功；远程调用 `/workflow/{id}/*` 与 `/reasoning/*` 编排服务 API 正常 |
-| [ ] | **TC-06** | `F5` | `03-security-mcp-agent-write-and-checkpoints` | `multi-agent-parallel-collab` | 多终端并行推进同一项目并注入多 CLI 失败 → 子树锁（`lock/*.lock`）+ worktree 隔离无写冲突；`merge-queue.json` 清空方可进代码生成；多 CLI 能力标签与不强制场景选择生效；失败重试 2 次后降级单 Agent |
+| [x] | **TC-06** | `F5` | `03-security-mcp-agent-write-and-checkpoints` | `multi-agent-parallel-collab` | 多终端并行推进同一项目并注入多 CLI 失败 → 子树锁（`lock/*.lock`）+ worktree 隔离无写冲突；`merge-queue.json` 清空方可进代码生成；多 CLI 能力标签与不强制场景选择生效；失败重试 2 次后降级单 Agent |
 | [ ] | **TC-07** | `F6` | `04-orchestration-simulation-and-llm-judge` | `gap-detection-action-loop` | 结束一轮对话 → PTY 闲置触发 `/btw` + `StreamParser` 自动 gap 分析并在 `BtwPanel` 展示缺口、可反哺追问补全；拓扑/历史风险建议触发且只读不自动改节点 |
 | [x] | **TC-09** | `F8` | `05-evolution-roles-bridge-plugins-and-memory` | `cross-app-bridge-export` | 经 spec2agent 查询接口发起跨库检索并停用 Embedding 额度复测 → 跨库命中附引用链；无额度时 spec2agent 接口侧 BM25 兜底可用；接口不可用时明确报错（EvoSim 不自建外部 RAG 引擎） |
 | [ ] | **TC-10** | `F9` | `02-multimodal-canvas-layout-and-search` | `graph-engine-multi-layout` | 导入项目 + 切换 15 种布局 + 加载 `1000+` 节点 → 生成 ReactFlow 图谱且 `node-index.json`/`edges.json` 落盘正确；15 种布局自动推荐与手动切换正常（仅 Free Workflow Canvas 可编辑）；`1k+` 节点切换 Cytoscape.js |

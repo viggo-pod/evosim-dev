@@ -29,6 +29,6 @@ python3 -B scripts/e2e/spec2agent_live.py
 
 ## 验证范围
 
-- [常规套件](waves.py) 包含 32 个分项，覆盖清单中 23 个编号。用临时目录、真实 Git worktree、Rust HTTP、SQLite、Chromium 测试本地行为。外部协议异常与排队使用 Unix Socket 替身。模型接口使用本地 HTTP 响应样例，不衡量模型质量。
+- [常规套件](waves.py) 包含 34 个分项，覆盖清单中 23 个编号。用临时目录、真实 Git worktree、Rust HTTP、SQLite、Chromium 测试本地行为。外部协议异常与排队使用 Unix Socket 替身。模型接口使用本地 HTTP 响应样例，不衡量模型质量。
 - [真实 CLI 套件](spec2agent_live.py) 有六项，经过独立构建的上游程序，覆盖同库分域和独立双库检索、关联图谱与逐跳高亮、引用校验、额度降级、任务、生成契约测试和容器接口资产。嵌入端点在本地模拟 429，Docker 容器仅提供样例规范。详见[接入说明](../../docs/spec2agent.md)。
 - CI 执行常规套件。依赖上传包的 CLI 套件单独运行。清单中的完整交付条件见[实测矩阵](../../docs/checklists/workbench-grok-review.md)。

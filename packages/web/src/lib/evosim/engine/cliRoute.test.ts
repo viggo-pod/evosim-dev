@@ -28,12 +28,13 @@ describe("wave 3 multi-CLI advisory routing", () => {
     });
   });
 
-  it("degrades to single-agent after two failures and does not pretend success", () => {
-    assert.deepEqual(runCli({ scene: "plan", choice: "other-cli", failures: 2 }), {
+  it("首次失败后允许两次重试，重试均失败后降级", () => {
+    assert.equal(runCli({ scene: "code", failures: 2 }).mode, "multi");
+    assert.deepEqual(runCli({ scene: "plan", choice: "other-cli", failures: 3 }), {
       ok: false,
       mode: "single",
       error: "已降级为单代理",
-      attempts: 2,
+      attempts: 3,
     });
   });
 });

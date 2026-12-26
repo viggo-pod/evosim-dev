@@ -142,11 +142,11 @@ export function EngineSheet() {
           className="h-9 rounded-xl border border-border px-3 text-sm"
           onClick={() => setFailures((count) => count + 1)}
         >
-          CLI 失败
+          模拟 CLI 失败
         </button>
       </div>
       <p className="mt-1 text-sm text-muted">
-        {lockNote} · {recommend("code").cli} · {runCli({ scene: "code", failures }).ok ? "多代理" : "已降级为单代理"}
+        {lockNote} · 推荐 {recommend("code").cli} · 模拟失败 {failures} 次 · {runCli({ scene: "code", failures }).ok ? "多代理" : "已降级为单代理"}
       </p>
       <p className="mt-1 text-sm text-muted">
         {(() => {

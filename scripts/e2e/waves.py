@@ -386,6 +386,96 @@ class Waves(unittest.TestCase):
                                  sources=[dict(text="库存预占", citation="source1", domain="订单")])[1]
             self.assertEqual(evidence["conclusions"][0]["citation"], "source1")
 
+    def test_tc06_routing(self):
+        repo = self.db.parent / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=a@example.invalid",
+                        "commit", "-qm", "base", "--allow-empty"], cwd=repo, check=True)
+        log = self.db.parent / "attempts"
+        config = self.db.parent / "routes.json"
+        runner = self.db.parent / "record.py"
+        runner.write_text("""import os, sys, time, subprocess
+from pathlib import Path
+mode, logfile, model, extra = sys.argv[1:]
+attempt = os.environ["EVOSIM_ATTEMPT"]
+with open(logfile, "a") as out:
+    print(mode, os.environ["EVOSIM_MODE"], attempt, model, extra, file=out)
+if mode == "slow":
+    subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1.2); open('escaped','w').close()"])
+    time.sleep(20)
+if mode == "stop": Path("merge-queue.json").write_text("pending")
+sys.exit(0 if mode == "ok" or (mode == "recover" and attempt == "3") else 8)
+""")
+        def profile(name, tag):
+            return {"name": name, "tags": [tag], "argv": ["python3", str(runner), name, str(log), "{model}"]}
+        settings = dict(timeoutMs=3000, fallback="ok", models=dict(main="M", planner="P", fast="F"),
+                        profiles=[profile("fail", "code"), profile("recover", "plan"),
+                                  profile("ok", "review"), profile("slow", "review"), profile("stop", "code")])
+        def run(scene, tier, *extra):
+            config.write_text(json.dumps(settings))
+            log.write_text("")
+            cmd = [SERVER.with_name("evosim-agent"), "pair", "src", "--route",
+                   config, scene, tier, *extra, "--", "$literal"]
+            r = subprocess.run(cmd, cwd=repo, capture_output=True, text=True, timeout=10)
+            return r, log.read_text().splitlines()
+        r, lines = run("code", "main")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("降级", r.stderr)
+        self.assertEqual(lines, [f"fail multi {i} M $literal" for i in [1, 2, 3]] + ["ok single 1 M $literal"])
+        r, lines = run("code", "planner", "--cli", "recover")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(lines, [f"recover multi {i} P $literal" for i in [1, 2, 3]])
+        r, lines = run("code", "fast", "--cli", "ok")
+        self.assertEqual(lines, ["ok multi 1 F $literal"])
+        r, lines = run("plan", "fast", "--cli", "unknown")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(lines)
+        settings["fallback"] = "fail"
+        r, lines = run("code", "fast")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(lines[-1], "fail single 1 F $literal")
+        # 两个不同可执行文件。Git 失败两次重试后交给 Node，末尾参数按字面量传递。
+        settings["profiles"].extend([
+            {"name": "git", "tags": ["inspect"], "argv": ["git", "show", "--quiet"]},
+            {"name": "node", "tags": [], "argv": ["node", "-e", "console.log(process.env.EVOSIM_MODE, process.argv[1])"]},
+        ])
+        settings["fallback"] = "node"
+        r, lines = run("inspect", "main")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "single $literal")
+        self.assertEqual(r.stderr.count("次失败"), 3)
+        settings.update(timeoutMs=500, fallback="ok")
+        r, lines = run("review", "fast", "--cli", "slow")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(lines), 4)
+        self.assertIn("超时", r.stderr)
+        time.sleep(1.3)
+        self.assertFalse((repo / ".git/evosim/worktrees/pair/escaped").exists())
+        r, lines = run("code", "fast", "--cli", "stop")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(lines, ["stop multi 1 F $literal"])
+
+    def test_tc06_overlap(self):
+        repo = self.db.parent / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=a@example.invalid",
+                        "commit", "-qm", "base", "--allow-empty"], cwd=repo, check=True)
+        def cmd(agent):
+            return [SERVER.with_name("evosim-agent"), agent, agent, "python3", "-c",
+                    f"from pathlib import Path; Path('公共文件').write_text('{agent}')"]
+        subprocess.run(cmd("one"), cwd=repo, check=True)
+        result = subprocess.run(cmd("two"), cwd=repo, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        record = json.loads((repo / "merge-queue.json").read_text())
+        self.assertEqual(record["path"], "公共文件")
+        self.assertEqual(set(record["agents"]), {"one", "two"})
+        self.assertFalse((repo / "公共文件").exists())
+        for agent in ("one", "two"):
+            self.assertEqual((repo / f".git/evosim/worktrees/{agent}/公共文件").read_text(), agent)
+        self.assertNotEqual(subprocess.run(cmd("third"), cwd=repo, capture_output=True).returncode, 0)
+
     def test_tc06_git(self):
         repo = self.db.parent / "repo"
         repo.mkdir()

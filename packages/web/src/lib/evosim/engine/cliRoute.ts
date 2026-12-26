@@ -34,12 +34,12 @@ function chosenCli(scene: Scene, choice: string | undefined): string {
 
 /**
  * Multi-CLI attempt gate. `failures` is how many times the chosen CLI already failed.
- * Two or more failures degrade to single-agent and must not be reported as success.
+ * 首次失败之后再重试两次。单代理的执行结果由本机命令返回。
  * A negative count is treated as zero.
  */
 export function runCli(input: RunCliInput): RunCliResult {
   const attempts = input.failures < 0 ? 0 : input.failures;
-  if (attempts >= 2) {
+  if (attempts >= 3) {
     return { ok: false, mode: "single", error: "已降级为单代理", attempts };
   }
   return { ok: true, mode: "multi", cli: chosenCli(input.scene, input.choice), attempts };

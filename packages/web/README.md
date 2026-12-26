@@ -63,3 +63,30 @@ curl -fsS http://127.0.0.1:7331/workflow/demo/resume -H 'Content-Type: applicati
 ## 本机协作
 
 在受信任的 Git 仓库运行 `evosim-agent <代理名> <相对子树> <受信命令> [参数...]`。工具在 Git 公共目录内的 evosim/worktrees 下创建独立的 detached worktree，以首次启动时的 HEAD 为基线并保留之后的编辑。父子路径互斥，同级路径可并行。非空 merge-queue.json 阻止执行。锁只约束使用该工具的协作者，命令仍拥有当前账户的系统权限。
+
+### 本地多 CLI 路由
+
+用 `cargo build --locked --manifest-path evosim-rust/Cargo.toml -p evosim-fs-guard` 构建 evosim-agent。直接传命令时只执行一次。需重试时显式传入受信的本机 JSON 配置。以下示例只读取 Git 工作树，不调用模型。
+
+```json
+{
+  "timeoutMs": 30000,
+  "models": {"main": "main-model", "planner": "plan-model", "fast": "fast-model"},
+  "profiles": [
+    {"name": "inspect", "tags": ["review"], "argv": ["git", "diff", "--stat"]},
+    {"name": "summary", "tags": ["plan"], "argv": ["git", "status", "--short"]}
+  ],
+  "fallback": "summary"
+}
+```
+
+```bash
+evosim-rust/target/debug/evosim-agent alice src --route /绝对路径/routes.json review main --
+evosim-rust/target/debug/evosim-agent bob docs --route /绝对路径/routes.json review fast --cli summary --
+```
+
+按配置顺序推荐首个场景标签匹配的命令。`--cli` 可选用其他已注册命令。程序按参数数组启动，`--` 后的参数原样追加，单独的 `{model}` 参数替换为所选模型名。命令可读取 EVOSIM_SUBTREE、EVOSIM_SCENE、EVOSIM_MODEL、EVOSIM_MODE 和 EVOSIM_ATTEMPT。模型名仅用于传参，须自行安装对应命令并配置模型。
+
+首次调用失败或超时后最多重试两次，随后执行一次 fallback，退出码反映最终命令结果。Unix 超时会终止同组进程。重试复用同一工作树，不撤销失败命令的副作用。仅为可安全重试的命令启用该模式。不要直接执行来自项目或外部的未审查配置。
+
+每次执行前后检查工作树中受 Git 跟踪的未提交变更与未忽略的新文件。不同代理改动同一路径时保留各自版本，将路径和代理名写到主工作区 merge-queue.json，每行一条 JSON，返回失败。人工核对差异并处理工作树后再清空队列。该检测不覆盖已提交的修改、忽略文件或独立脱离进程组的后台任务。
